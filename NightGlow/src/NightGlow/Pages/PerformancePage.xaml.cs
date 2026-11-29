@@ -24,6 +24,29 @@ public sealed partial class PerformancePage : Page, IRefreshable
         App.Thermal.PropertyChanged += Thermal_PropertyChanged;
         App.Thermal.Fans.CollectionChanged += Readings_Changed;
         Refresh();
+        SyncTurbo();
+    }
+
+    /// <summary>Shows the power plan's current turbo state (it can also be changed outside NightGlow).</summary>
+    private void SyncTurbo()
+    {
+        var limited = CpuTurbo.IsLimited;
+        _syncing = true;
+        TurboSwitch.IsEnabled = limited is not null;
+        TurboSwitch.IsOn = limited == true;
+        _syncing = false;
+        if (limited is null) TurboStatus.Text = "无法读取当前的 Windows 电源计划。";
+    }
+
+    private void TurboSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncing) return;
+        bool want = TurboSwitch.IsOn;
+        bool ok = CpuTurbo.SetLimited(want) && CpuTurbo.IsLimited == want;
+        TurboStatus.Text = !ok ? "修改电源计划失败，没有变化。"
+            : want ? "已限制 CPU 睿频（插电时）。玩完吃 CPU 的游戏前记得关掉。"
+            : "已恢复 CPU 睿频。";
+        if (!ok) SyncTurbo();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)

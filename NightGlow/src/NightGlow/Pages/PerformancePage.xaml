@@ -40,6 +40,21 @@
             </GridView>
             <TextBlock x:Name="ModeStatus" Style="{StaticResource NgMuted}" FontSize="12" />
 
+            <TextBlock Text="CPU 睿频" Style="{StaticResource NgSectionTitle}" Margin="0,8,0,0" />
+            <Border Style="{StaticResource NgCard}" HorizontalAlignment="Left" MaxWidth="900">
+                <StackPanel Spacing="8">
+                    <ToggleSwitch x:Name="TurboSwitch" Header="插电时限制 CPU 睿频，把功耗让给显卡"
+                                  OnContent="已限制（CPU 约 2.2 GHz）" OffContent="不限制（默认）" Toggled="TurboSwitch_Toggled" />
+                    <TextBlock TextWrapping="Wrap" Style="{StaticResource NgMuted}">
+                        CPU 和显卡共用一份功耗和散热。在 Alienware x16 R2 上实测：限制后 CPU 从 4.3–4.8 GHz 降到约 2.2 GHz，显卡可用功耗从约 155–161 W 升到满 175 W，CPU 也凉很多。吃显卡的游戏（高画质、4K、光追）可能更快；吃 CPU 的游戏（高帧率射击、模拟经营）会变慢，建议同一段场景对比一下帧数。
+                    </TextBlock>
+                    <TextBlock TextWrapping="Wrap" Style="{StaticResource NgMuted}" FontSize="12">
+                        改的是当前 Windows 电源计划的“最大处理器状态”（插电 99% / 100%），用电池时不受影响，不需要管理员权限，随时可以改回来。
+                    </TextBlock>
+                    <TextBlock x:Name="TurboStatus" Style="{StaticResource NgMuted}" FontSize="12" />
+                </StackPanel>
+            </Border>
+
             <TextBlock Text="温度" Style="{StaticResource NgSectionTitle}" Margin="0,8,0,0" />
             <ItemsControl x:Name="SensorList">
                 <ItemsControl.ItemsPanel>

@@ -66,6 +66,7 @@ Also included: ✨ starfield, and the keyboard's built-in effects (static, breat
 - ▶️ **One-click showcase.** Plays every software effect in turn, the way the demo video was made. Changing anything, or pressing "Apply again", stops it.
 - 🔔 **Keeps running in the tray.** Software effects are computed by NightGlow, so closing the window hides it in the notification area and the lights keep moving. The last effect comes back on the next launch, and NightGlow can start with Windows in the tray (Settings, off by default). Right-click the tray icon to quit.
 - ⚡ **Performance presets.** Switch between the vendor presets your BIOS reports (Balanced, Performance, Cool, Quiet, Full Speed). Needs administrator rights. Verified on the x16 R2.
+- 🎮 **CPU turbo switch.** The CPU and GPU share one power and cooling budget. Turning the CPU turbo off while plugged in (Windows power plan, no admin needed) lets the GPU take its full power: on the x16 R2 the CPU drops from 4.3–4.8 GHz to about 2.2 GHz and the GPU limit rises from about 155–161 W to 175 W. Good for GPU-heavy games, worse for CPU-heavy ones; compare the frame rate in your game.
 - 🌙 **Dark, clean interface.** Five pages: Overview, Lights, Effects, Performance & cooling, Settings.
 
 <a id="download"></a>
@@ -153,6 +154,7 @@ NightGlow 是给 Alienware 笔记本用的灯光软件，基于开源的 [alien-
 - ▶️ **一键演示。** 依次播放所有软件灯效，演示视频就是这样录的。改任何选项或点“重新应用”就会停止演示。
 - 🔔 **托盘常驻。** 软件灯效由 NightGlow 实时计算，所以关闭窗口只是缩到托盘，灯效继续播放。下次打开自动恢复上次的灯效，也可以在设置里打开“开机自动在后台运行”（默认关）。右键托盘图标可以退出。
 - ⚡ **性能预设。** 在 BIOS 提供的厂商预设之间切换（平衡、性能、凉爽、安静、全速），需要管理员权限。已在 x16 R2 上验证。
+- 🎮 **CPU 睿频开关。** CPU 和显卡共用一份功耗和散热。插电时关掉 CPU 睿频（改 Windows 电源计划，不需要管理员），显卡就能拿满功耗：在 x16 R2 上 CPU 从 4.3–4.8 GHz 降到约 2.2 GHz，显卡功耗上限从约 155–161 W 升到 175 W。吃显卡的游戏受益，吃 CPU 的游戏会变慢，建议在自己的游戏里对比帧数。
 - 🌙 **简洁的深色界面。** 五个页面：总览、灯光、灯效、性能与散热、设置。
 
 ### 🚀 下载和运行
