@@ -46,7 +46,6 @@ public sealed class CompositeLightingBackend : ILightingBackend, ISoftwareStandI
 
     public bool SetColor(int device, ushort lightId, Rgb color) => Of(device)?.SetColor(device, lightId, color) ?? false;
     public bool SetColors(int device, IReadOnlyList<(ushort Id, Rgb Color)> items) => Of(device)?.SetColors(device, items) ?? false;
-    public bool SetFrame(int device, IReadOnlyList<(ushort Id, Rgb Color)> items) => Of(device)?.SetFrame(device, items) ?? false;
     public bool SetAction(int device, ushort lightId, IReadOnlyList<LightAction> actions) => Of(device)?.SetAction(device, lightId, actions) ?? false;
     public bool SetHardwareEffect(int device, HardwareEffect effect, byte tempo, ColorMode mode, Rgb c1, Rgb c2) =>
         Of(device)?.SetHardwareEffect(device, effect, tempo, mode, c1, c2) ?? false;

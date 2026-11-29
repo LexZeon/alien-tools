@@ -35,19 +35,6 @@
                 </StackPanel>
             </Border>
 
-            <Border x:Name="Gk30Card" Style="{StaticResource NgCard}" Visibility="Collapsed">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="外接键盘：MSI GK30" Style="{StaticResource NgSectionTitle}" Margin="0" />
-                    <TextBlock TextWrapping="Wrap" Style="{StaticResource NgMuted}">
-                        GK30 只有 6 个区、7 种颜色，自带的会动的灯效只有彩虹、流星和呼吸。默认情况下，软件灯效（星云、极光、火焰等）在它上面换成相近的自带灯效：彩虹配色用彩虹，其他用主色呼吸。
-                    </TextBlock>
-                    <ToggleSwitch x:Name="Gk30LiveSwitch" Header="实时灯效：GK30 跟着软件灯效逐帧变化（每秒约 4 帧）" OnContent="开" OffContent="关" Toggled="Gk30LiveSwitch_Toggled" />
-                    <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource NgWarnBrush}">
-                        风险：GK30 会把收到的每一条灯光设置存进自己的永久存储（拔掉再插回去还记得）。实时灯效每秒要写好几次，这种存储能写的次数有限，长时间开着可能把键盘的灯光存储写坏。开不开由你决定；不放心就保持关闭。
-                    </TextBlock>
-                </StackPanel>
-            </Border>
-
             <Border Style="{StaticResource NgCard}">
                 <StackPanel Spacing="8">
                     <TextBlock Text="运行状态" Style="{StaticResource NgSectionTitle}" Margin="0" />

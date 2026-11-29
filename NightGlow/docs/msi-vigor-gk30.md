@@ -17,12 +17,15 @@ is used here, no OpenRGB code.
 | Lighting collection | interface 1, usage page `0xFF01`, usage `0x01`; output and feature reports 8 bytes |
 | Writes | `HidD_SetFeature`, 8 bytes including the report id |
 
-The keyboard keeps every setting it receives in permanent memory: a custom pattern was still there after
-unplugging it for 5 seconds. How often that memory can be rewritten is unknown, so by default NightGlow
-streams no software-effect frames to it (`LightDevice.AcceptsFrames = false`), skips a report that equals
-the last one sent, and leaves at least 250 ms between writes. Settings → "外接键盘：MSI GK30" has an
-opt-in "live effects" switch (`AppSettings.Gk30LiveFrames`) that streams frames at most every 250 ms,
-with that risk written next to it.
+The keyboard keeps its settings without power: a custom pattern was still there after unplugging it for
+a few seconds (one test). Whether every report is stored at once, and how often that memory can be
+rewritten, is unknown. NightGlow therefore streams no software-effect frames to it
+(`LightDevice.AcceptsFrames = false`), skips a report that equals the last one sent, and leaves at least
+250 ms between writes.
+
+Streaming frames was tried (custom mode, one report per 250 ms at most) and removed: the zones jump from
+color to color and the keyboard flickers. Part of that may have come from NightGlow picking a brightness
+step per frame; this was not investigated.
 
 ## Report (id `07`)
 
@@ -54,10 +57,15 @@ zone the color of the nearest lit one.
 | ripple | only on keys being pressed | rainbow |
 | dimming | only on keys being pressed | one chosen color |
 
-So the only moving effect in a chosen color is breathing, and the whole keyboard always shows one color
-at a time while it moves.
+Of the modes known from the captures, the only moving one in a chosen color is breathing, with the whole
+keyboard in one color. The rainbow looks smooth because the keyboard computes it itself; the LEDs can
+evidently show more than the 7 palette colors, but no report that sets other colors is known. MSI's
+datasheets (GK30 Combo, GK30 White) only say "RGB lighting effects in 6 areas".
 
 ## How NightGlow maps its effects
+
+Seen on the keyboard: static, breathing, the rainbow palette wave, nebula and off. The other rows are
+written from the packet format and were not tried one by one.
 
 | NightGlow | Keyboard |
 |---|---|
@@ -71,4 +79,3 @@ at a time while it moves.
 | software color cycle | breathing, a new color each breath |
 | other software effects | three or more hue families (nebula) → breathing with a new color each breath; fewer (aurora, fire, stars) → breathing in the main color |
 | dim / off mode | brightness `01` / mode off |
-| live effects on | every software frame as custom zones (7 colors, at most 4 per second) |

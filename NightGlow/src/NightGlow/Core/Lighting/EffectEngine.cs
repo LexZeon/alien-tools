@@ -77,7 +77,7 @@ internal sealed class EffectEngine
                     foreach (var (dev, lights, whole) in frame)
                     {
                         if (ct.IsCancellationRequested) return;
-                        if (lights is not null) b.SetFrame(dev, lights);
+                        if (lights is not null) b.SetColors(dev, lights);
                         else if (whole is { } w) b.SetHardwareEffect(dev, HardwareEffect.Static, 5, ColorMode.One, w, w);
                     }
                 });

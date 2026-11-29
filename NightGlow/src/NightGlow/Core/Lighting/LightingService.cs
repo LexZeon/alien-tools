@@ -47,7 +47,6 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         _settings = settings;
         _hw = new TaskFactory(new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
         bool gk30 = MsiGk30Backend.IsPresent;
-        _gk30.LiveFrames = settings.Gk30LiveFrames;
         if (NativeMethods.TryProbe(out var reason))
         {
             // the MSI GK30 backend is always there next to real hardware: it finds the keyboard on every rescan
@@ -75,29 +74,6 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     }
 
     private readonly MsiGk30Backend _gk30 = new();
-
-    /// <summary>An MSI GK30 keyboard is connected.</summary>
-    public bool HasGk30 => Devices.Any(d => d.Api == LightApi.MsiGk30);
-
-    public bool Gk30LiveFrames => _settings.Gk30LiveFrames;
-
-    /// <summary>
-    /// The user's opt-in to stream software-effect frames to the GK30. A running software
-    /// effect is started again so the keyboard switches between frames and its stand-in.
-    /// </summary>
-    public async Task SetGk30LiveFramesAsync(bool on)
-    {
-        _settings.Gk30LiveFrames = on;
-        _settings.Save();
-        var keyboards = Devices.Where(d => d.Api == LightApi.MsiGk30).ToList();
-        await Run(_ =>
-        {
-            _gk30.LiveFrames = on;
-            foreach (var d in keyboards) d.AcceptsFrames = on;
-        });
-        RebuildLayout();
-        if (_settings.LastEffect is not null) await RestoreLastEffectAsync();
-    }
 
     internal Task Run(Action<ILightingBackend> work) => _hw.StartNew(() =>
     {
@@ -472,7 +448,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         {
             var note = region.IsWholeDevice ? "整块同色（还没标定键位）" : "NightGlow 实时计算";
             if (region.Points.Any(pt => !pt.Device.AcceptsFrames))
-                note += "；外接键盘改用相近的自带灯效（设置里可以打开实时灯效）";
+                note += "；外接键盘改用相近的自带灯效";
             return (true, note);
         }
         bool any = region.Points.Any(pt =>

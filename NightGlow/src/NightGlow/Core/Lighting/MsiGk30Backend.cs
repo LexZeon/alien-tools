@@ -72,9 +72,9 @@ internal static class VigorGk30
 /// <summary>
 /// MSI Vigor GK30 external keyboard, driven with plain HID feature reports from managed code
 /// (x64 and ARM64). It runs next to the main backend (see <see cref="CompositeLightingBackend"/>).
-/// The keyboard stores every setting it receives, so by default it gets no software-effect
-/// frames (<see cref="LightDevice.AcceptsFrames"/> is false) unless the user opts in with
-/// <see cref="LiveFrames"/>: NightGlow writes when the user changes something, never the same
+/// The keyboard stores its settings and its zone colors switch without fading, so it gets no
+/// software-effect frames (<see cref="LightDevice.AcceptsFrames"/> is false; streaming them was
+/// tried and only flickered): NightGlow writes when the user changes something, never the same
 /// report twice, and at most every <see cref="MinGapMs"/>.
 /// What its modes look like (checked on the keyboard): rainbow and meteor move in rainbow
 /// colors by themselves; breathing uses one color, or changes color each breath ("random");
@@ -113,12 +113,6 @@ public sealed class MsiGk30Backend : ILightingBackend, ISoftwareStandIn
 
     public bool IsSimulated => false;
 
-    /// <summary>
-    /// The user's opt-in: take software-effect frames (at most one write per <see cref="MinGapMs"/>,
-    /// unchanged frames skipped). Off: software effects run a firmware stand-in instead.
-    /// </summary>
-    public bool LiveFrames { get; set; }
-
     private static IEnumerable<Hid.Info> FindKnown() =>
         Hid.Find(Vid).Where(i => i.Pid == Pid && i.UsagePage == 0xFF01 && i.Usage == 0x01 && i.FeatureLength >= VigorGk30.Length);
 
@@ -146,7 +140,7 @@ public sealed class MsiGk30Backend : ILightingBackend, ISoftwareStandIn
                 {
                     Index = IndexBase + _devs.Count - 1, Vid = info.Vid, Pid = info.Pid, Api = LightApi.MsiGk30,
                     Name = string.IsNullOrWhiteSpace(info.Product) ? "MSI GK30" : info.Product.Trim(),
-                    HasHardwareEffects = true, AcceptsFrames = LiveFrames,
+                    HasHardwareEffects = true, AcceptsFrames = false,
                 };
                 for (ushort z = 0; z < VigorGk30.Zones; z++)
                     ld.Zones.Add(new LightZone { Id = z, Name = $"GK30 {z + 1}区" });
@@ -189,18 +183,6 @@ public sealed class MsiGk30Backend : ILightingBackend, ISoftwareStandIn
         {
             if (Get(device) is not { } d) return false;
             foreach (var (id, c) in items) Stage(d, id, c);
-            return Send(d);
-        }
-    }
-
-    /// <summary>A live software-effect frame: dropped (zones staged) while the last write is too recent.</summary>
-    public bool SetFrame(int device, IReadOnlyList<(ushort Id, Rgb Color)> items)
-    {
-        lock (_gate)
-        {
-            if (Get(device) is not { } d) return false;
-            foreach (var (id, c) in items) Stage(d, id, c);
-            if (Environment.TickCount64 - d.LastWrite < MinGapMs) return true; // the next frame carries newer colors
             return Send(d);
         }
     }

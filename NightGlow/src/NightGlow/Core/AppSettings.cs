@@ -35,12 +35,6 @@ public sealed class AppSettings
     /// <summary>"VID:PID/id" -> key scan code (extended keys + 0xE000), from key calibration.</summary>
     public Dictionary<string, int> KeyMap { get; set; } = new();
 
-    /// <summary>
-    /// MSI GK30: stream software-effect frames to it (off by default). The keyboard keeps every
-    /// setting in its own memory, so frequent writes may wear that memory out.
-    /// </summary>
-    public bool Gk30LiveFrames { get; set; }
-
     /// <summary>Zones the user made from any lights (box-selected on the effects page), each with its own color.</summary>
     public List<CustomZone> CustomZones { get; set; } = new();
 
