@@ -59,6 +59,8 @@ public enum LightApi
     V2 = 2, V3 = 3, V4 = 4, V5 = 5, V6 = 6, V7 = 7, V8 = 8,
     /// <summary>MSI "Mystic Light" laptop keyboard controller (managed HID backend).</summary>
     Msi = 100,
+    /// <summary>MSI Vigor GK30 external keyboard (managed HID backend, 6 zones, 7 colors).</summary>
+    MsiGk30 = 101,
 }
 
 public sealed class LightZone
@@ -85,6 +87,12 @@ public sealed class LightDevice
     /// <summary>Shortest interval between whole-device color writes from software effects.</summary>
     public int WholeFrameMs { get; init; } = 100;
 
+    /// <summary>
+    /// False for controllers that store every change in their own memory (MSI GK30): software
+    /// effects never stream frames to them and run a similar firmware effect instead.
+    /// </summary>
+    public bool AcceptsFrames { get; init; } = true;
+
     public string IdText => $"{Vid:X4}:{Pid:X4}";
 
     /// <summary>Human-readable kind derived from VID and API version.</summary>
@@ -92,6 +100,7 @@ public sealed class LightDevice
     {
         (0x0D62, _) => "单键 RGB 键盘",
         (_, LightApi.Msi) => "MSI 键盘灯",
+        (_, LightApi.MsiGk30) => "外接键盘",
         (0x187C, LightApi.V4) => "机身灯光控制器",
         (0x187C, _) => "灯光控制器",
         (0x0461, _) or (_, LightApi.V7) => "鼠标",
@@ -100,7 +109,7 @@ public sealed class LightDevice
         _ => "灯光设备",
     };
 
-    public string ApiText => Api switch { LightApi.Unknown => "未知接口", LightApi.Msi => "MSI Mystic Light", _ => $"API v{(int)Api}" };
+    public string ApiText => Api switch { LightApi.Unknown => "未知接口", LightApi.Msi => "MSI Mystic Light", LightApi.MsiGk30 => "MSI GK30（6 区 7 色）", _ => $"API v{(int)Api}" };
     public string Glyph => Kind switch
     {
         "单键 RGB 键盘" or "外接键盘" or "MSI 键盘灯" =>"",

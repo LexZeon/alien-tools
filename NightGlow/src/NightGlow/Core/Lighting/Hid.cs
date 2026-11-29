@@ -82,6 +82,7 @@ internal static unsafe partial class Hid
             catch (Exception ex) { sb.AppendLine($"{vid:X4}: {ex.GetType().Name}: {ex.Message}"); }
         }
         sb.AppendLine($"MSI keyboard backend would be used: {MsiLightingBackend.IsPresent}");
+        sb.AppendLine($"MSI GK30 keyboard found: {MsiGk30Backend.IsPresent}");
         var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightGlow");
         Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, "hid-diag.txt");

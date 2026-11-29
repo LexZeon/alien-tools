@@ -67,6 +67,7 @@ Also included: ✨ starfield, and the keyboard's built-in effects (static, breat
 - 🔔 **Keeps running in the tray.** Software effects are computed by NightGlow, so closing the window hides it in the notification area and the lights keep moving. The last effect comes back on the next launch, and NightGlow can start with Windows in the tray (Settings, off by default). Right-click the tray icon to quit.
 - ⚡ **Performance presets.** Switch between the vendor presets your BIOS reports (Balanced, Performance, Cool, Quiet, Full Speed). Needs administrator rights. Verified on the x16 R2.
 - 🎮 **CPU turbo switch.** The CPU and GPU share one power and cooling budget. Turning the CPU turbo off while plugged in (Windows power plan, no admin needed) lets the GPU take its full power: on the x16 R2 the CPU drops from 4.3–4.8 GHz to about 2.2 GHz and the GPU limit rises from about 155–161 W to 175 W. Good for GPU-heavy games, worse for CPU-heavy ones; compare the frame rate in your game.
+- ⌨️ **MSI Vigor GK30 external keyboard (experimental).** A GK30 plugged into the laptop shows up under "Other lights" and follows NightGlow: static colors, rainbow, breathing, dim and off. It has 6 zones and only 7 colors, and it stores every change in its own memory, so NightGlow writes to it only when you change something. Software effects run a similar effect of the keyboard's own instead (rainbow, breathing, ripples).
 - 🌙 **Dark, clean interface.** Five pages: Overview, Lights, Effects, Performance & cooling, Settings.
 
 <a id="download"></a>
@@ -95,6 +96,7 @@ Build from source: run `build.ps1` in this folder (needs Visual Studio Build Too
 |---|---|
 | Alienware x16 R2: per-key keyboard (0D62:2ABE), lights controller (187C:0551: rear ring, logo, touchpad) | ✅ Verified on real lights |
 | Alienware 610M mouse | 🔍 Detected; lighting not yet verified |
+| MSI Vigor GK30 keyboard (0DB0:0B30) | ✅ Verified: zone order, rainbow, brightness, off. The speed steps are not yet confirmed |
 | Performance presets (WMI) | ⏳ Not yet verified |
 | Other Alienware models | ❔ Untested; reports welcome |
 
@@ -104,8 +106,9 @@ Build from source: run `build.ps1` in this folder (needs Visual Studio Build Too
 
 - [T-Troll/alien-tools](https://github.com/T-Troll/alien-tools) (MIT): the lighting and fan SDKs NightGlow is built on.
 - Low-level lighting code in that SDK originates from [Gurjot95/AlienFX-SDK](https://github.com/Gurjot95/AlienFX-SDK). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
+- [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB): its public USB captures of the MSI GK30 (issue #2490) gave the keyboard's packet format. NightGlow uses the format only, no OpenRGB code.
 
-License: [MIT](LICENSE). Alienware and Dell are trademarks of Dell Inc.; NightGlow is not affiliated with them.
+License: [MIT](LICENSE). Alienware and Dell are trademarks of Dell Inc., and MSI is a trademark of Micro-Star International; NightGlow is not affiliated with them.
 
 ---
 
@@ -155,6 +158,7 @@ NightGlow 是给 Alienware 笔记本用的灯光软件，基于开源的 [alien-
 - 🔔 **托盘常驻。** 软件灯效由 NightGlow 实时计算，所以关闭窗口只是缩到托盘，灯效继续播放。下次打开自动恢复上次的灯效，也可以在设置里打开“开机自动在后台运行”（默认关）。右键托盘图标可以退出。
 - ⚡ **性能预设。** 在 BIOS 提供的厂商预设之间切换（平衡、性能、凉爽、安静、全速），需要管理员权限。已在 x16 R2 上验证。
 - 🎮 **CPU 睿频开关。** CPU 和显卡共用一份功耗和散热。插电时关掉 CPU 睿频（改 Windows 电源计划，不需要管理员），显卡就能拿满功耗：在 x16 R2 上 CPU 从 4.3–4.8 GHz 降到约 2.2 GHz，显卡功耗上限从约 155–161 W 升到 175 W。吃显卡的游戏受益，吃 CPU 的游戏会变慢，建议在自己的游戏里对比帧数。
+- ⌨️ **MSI Vigor GK30 外接键盘（试验）。** 插在笔记本上的 GK30 会出现在“其他灯光”里，跟着 NightGlow 变：静态色、彩虹、呼吸、调暗、关灯。它只有 6 个区、7 种颜色，而且每次改动都会存进键盘自己的存储里，所以 NightGlow 只在你改设置时给它写一次。软件灯效在它上面换成相近的自带灯效（彩虹、呼吸、涟漪）。
 - 🌙 **简洁的深色界面。** 五个页面：总览、灯光、灯效、性能与散热、设置。
 
 ### 🚀 下载和运行
@@ -179,6 +183,7 @@ AWCC 可以和 NightGlow 同时运行，但它可能把你的灯光改回去。N
 |---|---|
 | Alienware x16 R2：单键 RGB 键盘（0D62:2ABE）、灯光控制器（187C:0551：背部灯环、Logo、触控板） | ✅ 已在真灯上验证 |
 | Alienware 610M 鼠标 | 🔍 能识别，灯光尚未验证 |
+| MSI Vigor GK30 键盘（0DB0:0B30） | ✅ 已验证：分区顺序、彩虹、亮度、关灯。速度档位还没确认 |
 | 性能预设（WMI） | ⏳ 尚未验证 |
 | 其他 Alienware 型号 | ❔ 未测试，欢迎反馈 |
 
@@ -186,5 +191,6 @@ AWCC 可以和 NightGlow 同时运行，但它可能把你的灯光改回去。N
 
 - [T-Troll/alien-tools](https://github.com/T-Troll/alien-tools)（MIT）：NightGlow 所基于的灯光和风扇 SDK。
 - 该 SDK 中的底层灯光代码源自 [Gurjot95/AlienFX-SDK](https://github.com/Gurjot95/AlienFX-SDK)，详见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。
+- [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB)：它公开的 MSI GK30 USB 抓包（issue #2490）提供了这块键盘的指令格式。NightGlow 只用了格式，没有用 OpenRGB 的代码。
 
-许可证：[MIT](LICENSE)。Alienware 和 Dell 是 Dell Inc. 的商标，NightGlow 与其无关。
+许可证：[MIT](LICENSE)。Alienware 和 Dell 是 Dell Inc. 的商标，MSI 是微星科技（Micro-Star International）的商标，NightGlow 与它们无关。

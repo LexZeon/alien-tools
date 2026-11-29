@@ -1,0 +1,313 @@
+using Microsoft.Win32.SafeHandles;
+
+namespace NightGlow.Core.Lighting;
+
+/// <summary>
+/// Packets of the MSI Vigor GK30 keyboard (0DB0:0B30): one 8-byte feature report, id 7, on the
+/// vendor collection (usage page FF01, usage 01) of interface 1. Format from the public OpenRGB
+/// device captures (issue #2490); facts only, no OpenRGB code is used.
+/// Bytes: [0] 07, [1] FF, [2] mode, [3] color, [4] direction, [5] speed 1..3, [6] brightness 1..3.
+/// The keyboard has 6 zones and only 7 colors, and keeps every setting it receives.
+/// </summary>
+internal static class VigorGk30
+{
+    public const int Length = 8;
+    public const int Zones = 6;
+    public const byte ReportId = 0x07;
+
+    public const byte Off = 0x00, Static = 0x10, Breathing = 0x20, Rainbow = 0x30,
+        Meteor = 0x40, Ripple = 0x50, Dimming = 0x60, Custom = 0x70;
+
+    /// <summary>The keyboard's color palette, by index.</summary>
+    public static readonly Rgb[] Palette =
+    {
+        new(0xFF, 0x00, 0x00), new(0xFF, 0xFF, 0x00), new(0x00, 0xFF, 0x00), new(0x00, 0xFF, 0xFF),
+        new(0x00, 0x00, 0xFF), new(0xFF, 0x00, 0xFF), new(0xFF, 0xFF, 0xFF),
+    };
+
+    /// <summary>Darker than this (largest channel) counts as black.</summary>
+    public const int DarkLimit = 16;
+
+    /// <summary>
+    /// Palette index of the closest color: channels at least half as bright as the brightest one
+    /// count as lit (red + green = yellow, all three = white). Null for black.
+    /// </summary>
+    public static byte? ColorIndex(Rgb c)
+    {
+        int max = Math.Max(c.R, Math.Max(c.G, c.B));
+        if (max < DarkLimit) return null;
+        bool r = c.R * 2 >= max, g = c.G * 2 >= max, b = c.B * 2 >= max;
+        return (r, g, b) switch
+        {
+            (true, false, false) => 0,
+            (true, true, false) => 1,
+            (false, true, false) => 2,
+            (false, true, true) => 3,
+            (false, false, true) => 4,
+            (true, false, true) => 5,
+            _ => 6,
+        };
+    }
+
+    /// <summary>Brightness 1..3 for a color shown at a device brightness (0 = dark).</summary>
+    public static byte Level(Rgb c, byte deviceBrightness)
+    {
+        int v = Math.Max(c.R, Math.Max(c.G, c.B)) * deviceBrightness / 255;
+        return v < DarkLimit ? (byte)0 : v < 96 ? (byte)1 : v < 176 ? (byte)2 : (byte)3;
+    }
+
+    public static byte[] Report(byte mode, byte color = 0, byte direction = 0, byte speed = 0, byte brightness = 0) =>
+        new byte[] { ReportId, 0xFF, mode, color, direction, speed, brightness, 0 };
+
+    /// <summary>Custom mode: one palette index per zone, two zones per byte (first zone in the high half).</summary>
+    public static byte[] CustomReport(IReadOnlyList<byte> zones, byte brightness)
+    {
+        var r = Report(Custom, brightness: brightness);
+        for (int z = 0; z < Zones; z++)
+            r[3 + z / 2] |= (byte)((zones[z] & 0x0F) << (z % 2 == 0 ? 4 : 0));
+        return r;
+    }
+}
+
+/// <summary>
+/// MSI Vigor GK30 external keyboard, driven with plain HID feature reports from managed code
+/// (x64 and ARM64). It runs next to the main backend (see <see cref="CompositeLightingBackend"/>).
+/// The keyboard stores every setting it receives, so it never gets software-effect frames
+/// (<see cref="LightDevice.AcceptsFrames"/> is false): NightGlow only writes when the user
+/// changes something, never the same report twice, and at most every <see cref="MinGapMs"/>.
+/// </summary>
+public sealed class MsiGk30Backend : ILightingBackend
+{
+    public const ushort Vid = 0x0DB0, Pid = 0x0B30;
+
+    /// <summary>Device numbers of this backend start here, so they never collide with the main backend's.</summary>
+    public const int IndexBase = 1000;
+
+    /// <summary>Shortest time between two writes.</summary>
+    private const int MinGapMs = 250;
+
+    private enum Program { None, Off, Effect, Zones }
+
+    private sealed class Dev
+    {
+        public required string Path;
+        public SafeFileHandle? Handle;
+        public Program Program = Program.None;
+        public byte Mode = VigorGk30.Static;
+        public Rgb Color = Rgb.White;
+        public byte Speed = 2;
+        public readonly Rgb[] Zone = Enumerable.Repeat(Rgb.White, VigorGk30.Zones).ToArray();
+        public byte Brightness = 255;
+        public byte[]? Sent;
+        public long LastWrite;
+    }
+
+    private readonly object _gate = new();
+    private readonly List<Dev> _devs = new();
+
+    public bool IsSimulated => false;
+
+    private static IEnumerable<Hid.Info> FindKnown() =>
+        Hid.Find(Vid).Where(i => i.Pid == Pid && i.UsagePage == 0xFF01 && i.Usage == 0x01 && i.FeatureLength >= VigorGk30.Length);
+
+    /// <summary>True when a GK30 is plugged in.</summary>
+    public static bool IsPresent
+    {
+        get
+        {
+            try { return FindKnown().Any(); }
+            catch { return false; }
+        }
+    }
+
+    public IReadOnlyList<LightDevice> Open()
+    {
+        lock (_gate)
+        {
+            CloseHandles();
+            _devs.Clear();
+            var result = new List<LightDevice>();
+            foreach (var info in FindKnown())
+            {
+                _devs.Add(new Dev { Path = info.Path });
+                var ld = new LightDevice
+                {
+                    Index = IndexBase + _devs.Count - 1, Vid = info.Vid, Pid = info.Pid, Api = LightApi.MsiGk30,
+                    Name = string.IsNullOrWhiteSpace(info.Product) ? "MSI GK30" : info.Product.Trim(),
+                    HasHardwareEffects = true, AcceptsFrames = false,
+                };
+                for (ushort z = 0; z < VigorGk30.Zones; z++)
+                    ld.Zones.Add(new LightZone { Id = z, Name = $"GK30 {z + 1}区" });
+                result.Add(ld);
+            }
+            return result;
+        }
+    }
+
+    public void Close()
+    {
+        lock (_gate) CloseHandles();
+    }
+
+    private void CloseHandles()
+    {
+        foreach (var d in _devs) { d.Handle?.Dispose(); d.Handle = null; }
+    }
+
+    private Dev? Get(int device)
+    {
+        int i = device - IndexBase;
+        return i >= 0 && i < _devs.Count ? _devs[i] : null;
+    }
+
+    /// <summary>Stages one zone (all zones for an id past the last zone); sent by <see cref="Update"/>.</summary>
+    public bool SetColor(int device, ushort lightId, Rgb color)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            Stage(d, lightId, color);
+            return true;
+        }
+    }
+
+    public bool SetColors(int device, IReadOnlyList<(ushort Id, Rgb Color)> items)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            foreach (var (id, c) in items) Stage(d, id, c);
+            return Send(d);
+        }
+    }
+
+    private static void Stage(Dev d, ushort lightId, Rgb color)
+    {
+        if (d.Program != Program.Zones)
+        {
+            // zones nobody set yet start from what the keyboard shows now (one color, or white)
+            Array.Fill(d.Zone, d.Program == Program.Effect && d.Mode == VigorGk30.Static ? d.Color : Rgb.White);
+            d.Program = Program.Zones;
+        }
+        if (lightId < VigorGk30.Zones) d.Zone[lightId] = color;
+        else Array.Fill(d.Zone, color);
+    }
+
+    public bool SetAction(int device, ushort lightId, IReadOnlyList<LightAction> actions) =>
+        actions.Count > 0 && SetColors(device, new[] { (lightId, actions[0].Color) });
+
+    /// <summary>NightGlow's firmware effects, mapped onto the keyboard's own.</summary>
+    public bool SetHardwareEffect(int device, HardwareEffect effect, byte tempo, ColorMode mode, Rgb c1, Rgb c2)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            // NightGlow tempo 1 (fast) .. 10 (slow) -> keyboard speed 3 (fast) .. 1 (slow)
+            d.Speed = tempo <= 3 ? (byte)3 : tempo <= 7 ? (byte)2 : (byte)1;
+            // two-color effects: the keyboard shows one color, take the brighter one
+            var bright = Math.Max(c2.R, Math.Max(c2.G, c2.B)) > Math.Max(c1.R, Math.Max(c1.G, c1.B)) ? c2 : c1;
+            (d.Program, d.Mode, d.Color) = effect switch
+            {
+                HardwareEffect.Off => (Program.Off, VigorGk30.Off, d.Color),
+                HardwareEffect.Breathing or HardwareEffect.Pulse => (Program.Effect, VigorGk30.Breathing, c1),
+                HardwareEffect.Morph => (Program.Effect, VigorGk30.Breathing, bright),
+                HardwareEffect.Rainbow => (Program.Effect, VigorGk30.Rainbow, d.Color),
+                HardwareEffect.SideWave when mode == ColorMode.Spectrum => (Program.Effect, VigorGk30.Rainbow, d.Color),
+                HardwareEffect.SideWave or HardwareEffect.DualWave or HardwareEffect.Laser => (Program.Effect, VigorGk30.Meteor, d.Color),
+                HardwareEffect.Bounce => (Program.Effect, VigorGk30.Ripple, d.Color),
+                _ => (Program.Effect, VigorGk30.Static, c1),
+            };
+            return Send(d);
+        }
+    }
+
+    /// <summary>Three brightness steps on the keyboard; 0 turns it off. The current program is sent again.</summary>
+    public bool SetBrightness(int device, byte brightness, bool includePower)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            d.Brightness = brightness;
+            return d.Program == Program.None || Send(d);
+        }
+    }
+
+    public bool Update(int device)
+    {
+        lock (_gate)
+            return Get(device) is { } d && (d.Program == Program.None || Send(d));
+    }
+
+    public bool SetLightName(int device, ushort lightId, string name, ushort flags) => true; // names live in NightGlow's settings
+
+    /// <summary>The report for the current program.</summary>
+    private static byte[] Build(Dev d)
+    {
+        var off = VigorGk30.Report(VigorGk30.Off);
+        switch (d.Program)
+        {
+            case Program.Effect:
+            {
+                // effects whose colors come from the keyboard itself: full color for the brightness step
+                bool ownColors = d.Mode is VigorGk30.Rainbow or VigorGk30.Meteor or VigorGk30.Ripple;
+                byte level = VigorGk30.Level(ownColors ? Rgb.White : d.Color, d.Brightness);
+                if (level == 0) return off;
+                byte color = ownColors ? (byte)0 : VigorGk30.ColorIndex(d.Color) ?? 0;
+                return d.Mode switch
+                {
+                    VigorGk30.Static => VigorGk30.Report(VigorGk30.Static, color, brightness: level),
+                    // breathing numbers its colors from 1 (0 = random colors)
+                    VigorGk30.Breathing => VigorGk30.Report(VigorGk30.Breathing, (byte)(color + 1), speed: d.Speed, brightness: level),
+                    // direction 1 = towards the right (OpenRGB's "right"; to be checked on the keyboard)
+                    VigorGk30.Rainbow or VigorGk30.Meteor => VigorGk30.Report(d.Mode, direction: 1, speed: d.Speed, brightness: level),
+                    _ => VigorGk30.Report(d.Mode, color, speed: d.Speed, brightness: level),
+                };
+            }
+            case Program.Zones:
+            {
+                var idx = d.Zone.Select(VigorGk30.ColorIndex).ToArray();
+                if (idx.All(i => i is null)) return off;
+                byte level = VigorGk30.Level(d.Zone.MaxBy(c => Math.Max(c.R, Math.Max(c.G, c.B))), d.Brightness);
+                if (level == 0) return off;
+                if (idx.Distinct().Count() == 1)
+                    return VigorGk30.Report(VigorGk30.Static, idx[0]!.Value, brightness: level);
+                // the keyboard cannot turn a single zone off: a black zone takes its neighbour's color
+                var filled = new byte[VigorGk30.Zones];
+                for (int z = 0; z < VigorGk30.Zones; z++)
+                    filled[z] = idx[z] ?? Neighbour(idx, z);
+                return VigorGk30.CustomReport(filled, level);
+            }
+            default:
+                return off;
+        }
+    }
+
+    private static byte Neighbour(byte?[] idx, int z)
+    {
+        for (int k = 1; k < VigorGk30.Zones; k++)
+        {
+            if (z - k >= 0 && idx[z - k] is byte l) return l;
+            if (z + k < VigorGk30.Zones && idx[z + k] is byte r) return r;
+        }
+        return 6;
+    }
+
+    private static bool Send(Dev d)
+    {
+        var report = Build(d);
+        if (d.Sent is not null && report.AsSpan().SequenceEqual(d.Sent)) return true; // the keyboard already has it
+        d.Handle ??= Hid.OpenReadWrite(d.Path);
+        if (d.Handle.IsInvalid) { d.Handle.Dispose(); d.Handle = null; return false; }
+        long wait = d.LastWrite + MinGapMs - Environment.TickCount64;
+        if (wait > 0) Thread.Sleep((int)wait);
+        bool ok = Hid.SetFeature(d.Handle, report);
+        d.LastWrite = Environment.TickCount64;
+        if (ok) d.Sent = report;
+        else
+        {
+            d.Handle.Dispose(); d.Handle = null; // reopen next time (sleep, USB reset)
+            d.Sent = null;
+        }
+        return ok;
+    }
+}

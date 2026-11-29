@@ -46,22 +46,30 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     {
         _settings = settings;
         _hw = new TaskFactory(new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
+        bool gk30 = MsiGk30Backend.IsPresent;
         if (NativeMethods.TryProbe(out var reason))
         {
-            Backend = new NativeLightingBackend();
+            // the MSI GK30 backend is always there next to real hardware: it finds the keyboard on every rescan
+            Backend = new CompositeLightingBackend(new NativeLightingBackend(), new MsiGk30Backend());
             CoreStatus = "核心库已加载";
         }
         else if (MsiLightingBackend.IsPresent)
         {
             // MSI laptops (also Windows on Arm, where the Alienware core cannot load)
-            Backend = new MsiLightingBackend();
+            Backend = new CompositeLightingBackend(new MsiLightingBackend(), new MsiGk30Backend());
             CoreStatus = "MSI 键盘灯（Mystic Light）";
+        }
+        else if (gk30)
+        {
+            Backend = new MsiGk30Backend();
+            CoreStatus = "没有找到机身灯光控制器";
         }
         else
         {
             Backend = new DemoLightingBackend();
             CoreStatus = reason + "，正在使用演示模式（不会控制硬件）";
         }
+        if (gk30) CoreStatus += " · MSI GK30 键盘";
         _engine = new EffectEngine(this);
     }
 
@@ -141,16 +149,25 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         var devices = points.Select(pt => pt.Device).DistinctBy(d => d.Index).ToList();
         if (fx.Kind == EffectKind.Software)
         {
+            var (fbEffect, fbMode, fbColor) = FirmwareStandIn(fx, p);
             await Run(b =>
             {
                 foreach (var dev in devices)
                 {
+                    if (!dev.AcceptsFrames)
+                    {
+                        // no frames for this one: it runs a similar effect of its own
+                        SetDeviceBrightness(b, dev, p.Brightness);
+                        b.SetHardwareEffect(dev.Index, fbEffect, p.KeyboardTempo, fbMode, fbColor, fbColor);
+                        continue;
+                    }
                     SetDeviceBrightness(b, dev, 255);
                     // per-key keyboards: leave the firmware effect, so per-key colors show
                     if (UsesPerKey(dev, points)) b.SetHardwareEffect(dev.Index, HardwareEffect.Off, 5, ColorMode.One, Rgb.Black, Rgb.Black);
                 }
             });
-            _engine.Start(fx, p, points);
+            var framed = points.Where(pt => pt.Device.AcceptsFrames).ToList();
+            if (framed.Count > 0) _engine.Start(fx, p, framed);
             ActiveEffectName = fx.Name;
             return;
         }
@@ -213,6 +230,30 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         await ApplyEffectAsync(fx, p, points);
         if (mode != LightingMode.Normal) await SetModeAsync(mode);
         return true;
+    }
+
+    /// <summary>
+    /// Firmware effect that stands in for a software effect on devices that take no frames:
+    /// ripples and the laser keep their own kind; otherwise a palette with three or more clear
+    /// hues becomes a rainbow, and anything else breathes in its most common color.
+    /// </summary>
+    internal static (HardwareEffect Effect, ColorMode Mode, Rgb Color) FirmwareStandIn(EffectDefinition fx, EffectParameters p)
+    {
+        if (fx.Interactive) return (HardwareEffect.Bounce, ColorMode.Spectrum, p.Color1);
+        if (fx.Id == "sp-laser") return (HardwareEffect.Laser, ColorMode.Spectrum, p.Color1);
+        var colors = fx.ColorCount > 0
+            ? new[] { p.Color1, p.Color2 }
+            : Enumerable.Range(0, 12).Select(i => p.GetPalette(fx).Sample(i / 12.0)).ToArray();
+        // hue families: channels at least half as bright as the brightest one (dark colors left out)
+        var families = colors
+            .Where(c => Math.Max(c.R, Math.Max(c.G, c.B)) >= 48)
+            .GroupBy(c => { int m = Math.Max(c.R, Math.Max(c.G, c.B)); return (c.R * 2 >= m, c.G * 2 >= m, c.B * 2 >= m); })
+            .OrderByDescending(g => g.Count())
+            .ThenByDescending(g => g.Max(c => Math.Max(c.R, Math.Max(c.G, c.B))))
+            .ToList();
+        if (families.Count >= 3) return (HardwareEffect.SideWave, ColorMode.Spectrum, p.Color1);
+        var main = families.Count > 0 ? families[0].MaxBy(c => Math.Max(c.R, Math.Max(c.G, c.B))) : p.Color1;
+        return (HardwareEffect.Breathing, ColorMode.One, main);
     }
 
     private static void SetDeviceBrightness(ILightingBackend b, LightDevice dev, byte value)
@@ -322,7 +363,11 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     {
         if (fx.Kind == EffectKind.Off) return (true, "");
         if (fx.Kind == EffectKind.Software)
-            return (true, region.IsWholeDevice ? "整块同色（还没标定键位）" : "NightGlow 实时计算");
+        {
+            var note = region.IsWholeDevice ? "整块同色（还没标定键位）" : "NightGlow 实时计算";
+            if (region.Points.Any(pt => !pt.Device.AcceptsFrames)) note += "；外接键盘改用相近的自带灯效";
+            return (true, note);
+        }
         bool any = region.Points.Any(pt =>
             (pt.Device.HasHardwareEffects && fx.KeyboardEffect is not null) || (fx.ZoneAction is not null && !pt.IsWholeDevice));
         if (!any) return (false, "这个区域不支持此硬件灯效");
