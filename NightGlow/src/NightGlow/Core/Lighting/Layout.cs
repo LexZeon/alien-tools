@@ -157,7 +157,7 @@ public sealed class SpatialLayout
 
     public static string Key(LightDevice d, ushort id) => $"{d.IdText}/{id}";
 
-    public static bool IsBuiltInKeyboard(LightDevice d) => d.Vid == 0x0D62 || d.Api == LightApi.V5;
+    public static bool IsBuiltInKeyboard(LightDevice d) => d.Vid == 0x0D62 || d.Api is LightApi.V5 or LightApi.Msi;
 
     // ---- building ----
 

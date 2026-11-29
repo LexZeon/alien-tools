@@ -6,9 +6,14 @@
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>NightGlow</RootNamespace>
     <AssemblyName>NightGlow</AssemblyName>
-    <Platforms>x64</Platforms>
-    <PlatformTarget>x64</PlatformTarget>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- x64 (Alienware, native core) and ARM64 (Windows on Arm laptops such as the MSI RTX Spark
+         models; no native core there, lighting goes through managed HID backends).
+         Build ARM64 with:  dotnet publish -c Release -p:Platform=ARM64 -o publish-arm64 -->
+    <Platforms>x64;ARM64</Platforms>
+    <PlatformTarget Condition="'$(Platform)' == 'ARM64'">ARM64</PlatformTarget>
+    <PlatformTarget Condition="'$(Platform)' != 'ARM64'">x64</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
@@ -42,7 +47,7 @@
 
   <!-- Pick up the native core when it has been built (NightGlow\bin\<Config>\nightglow_core.dll).
        Without it the app starts in demo mode. -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(Platform)' != 'ARM64'">
     <None Include="..\..\bin\$(Configuration)\nightglow_core.dll" Condition="Exists('..\..\bin\$(Configuration)\nightglow_core.dll')" CopyToOutputDirectory="PreserveNewest" Link="nightglow_core.dll" />
     <None Include="..\..\bin\Release\nightglow_core.dll" Condition="'$(Configuration)' != 'Release' And !Exists('..\..\bin\$(Configuration)\nightglow_core.dll') And Exists('..\..\bin\Release\nightglow_core.dll')" CopyToOutputDirectory="PreserveNewest" Link="nightglow_core.dll" />
   </ItemGroup>

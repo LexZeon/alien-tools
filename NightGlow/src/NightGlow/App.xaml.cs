@@ -57,6 +57,13 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (Environment.GetCommandLineArgs().Contains("--diag-hid"))
+        {
+            // read-only device listing for support; no window, no lighting changes
+            try { Core.Lighting.Hid.WriteDiagnostics(); } catch (Exception ex) { CrashLog.Write("diag-hid", ex); }
+            Exit();
+            return;
+        }
         if (!TakeSingleInstance())
         {
             // the running instance may be hidden in the tray: ask it to show its window

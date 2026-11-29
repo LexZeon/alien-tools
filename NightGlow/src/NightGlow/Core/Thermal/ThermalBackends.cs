@@ -95,6 +95,22 @@ public sealed class NativeThermalBackend : IThermalBackend
     public bool SetPowerMode(byte code) => NativeMethods.ng_power_set_mode(code) == NativeMethods.NG_OK;
 }
 
+/// <summary>
+/// Real hardware without the Alienware BIOS interface (for example an MSI laptop): no fan,
+/// temperature or vendor preset access, and no fake readings either.
+/// </summary>
+public sealed class UnsupportedThermalBackend : IThermalBackend
+{
+    public bool IsSimulated => false;
+    public ThermalOpenResult Open() => ThermalOpenResult.NotFound;
+    public void Close() { }
+    public IReadOnlyList<FanReading> ReadFans() => Array.Empty<FanReading>();
+    public IReadOnlyList<SensorReading> ReadSensors() => Array.Empty<SensorReading>();
+    public IReadOnlyList<byte> PowerModes() => Array.Empty<byte>();
+    public int GetPowerMode() => -1;
+    public bool SetPowerMode(byte code) => false;
+}
+
 /// <summary>Simulated readings for demo mode. Values are fake and the UI says so.</summary>
 public sealed class DemoThermalBackend : IThermalBackend
 {

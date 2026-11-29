@@ -9,7 +9,7 @@ namespace NightGlow.Core.Lighting;
 internal sealed class EffectEngine
 {
     private const int FrameMs = 25;              // ~40 fps; a per-key keyboard needs ~7 HID reports per frame
-    private const int WholeDeviceMinMs = 100;    // whole-keyboard hardware calls are heavier: max 10/s
+    // whole-keyboard hardware calls are heavier: LightDevice.WholeFrameMs (100 ms = 10/s by default)
 
     private readonly LightingService _svc;
     private CancellationTokenSource? _cts;
@@ -61,7 +61,7 @@ internal sealed class EffectEngine
                         if (pt.IsWholeDevice)
                         {
                             if (lastWhole.TryGetValue(group.Key, out var last) &&
-                                ((now - last.At) * 1000 < WholeDeviceMinMs || last.Color == c))
+                                ((now - last.At) * 1000 < pt.Device.WholeFrameMs || last.Color == c))
                                 continue;
                             lastWhole[group.Key] = (now, c);
                             frame.Add((group.Key, null, c));

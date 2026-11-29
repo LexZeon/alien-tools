@@ -32,7 +32,9 @@ public sealed partial class ThermalService : ObservableObject, IDisposable
     public ThermalService(DispatcherQueue ui)
     {
         _ui = ui;
-        _backend = NativeMethods.TryProbe(out _) ? new NativeThermalBackend() : new DemoThermalBackend();
+        _backend = NativeMethods.TryProbe(out _) ? new NativeThermalBackend()
+            : Lighting.MsiLightingBackend.IsPresent ? new UnsupportedThermalBackend() // real MSI hardware: no fake readings
+            : new DemoThermalBackend();
         _thread = new Thread(Worker) { IsBackground = true, Name = "NightGlow thermal (MTA)" };
         _thread.SetApartmentState(ApartmentState.MTA);
         _thread.Start();

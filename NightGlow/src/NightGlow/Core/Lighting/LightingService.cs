@@ -51,6 +51,12 @@ public sealed partial class LightingService : ObservableObject, IDisposable
             Backend = new NativeLightingBackend();
             CoreStatus = "核心库已加载";
         }
+        else if (MsiLightingBackend.IsPresent)
+        {
+            // MSI laptops (also Windows on Arm, where the Alienware core cannot load)
+            Backend = new MsiLightingBackend();
+            CoreStatus = "MSI 键盘灯（Mystic Light）";
+        }
         else
         {
             Backend = new DemoLightingBackend();

@@ -57,6 +57,8 @@ public enum LightApi
 {
     Unknown = -1,
     V2 = 2, V3 = 3, V4 = 4, V5 = 5, V6 = 6, V7 = 7, V8 = 8,
+    /// <summary>MSI "Mystic Light" laptop keyboard controller (managed HID backend).</summary>
+    Msi = 100,
 }
 
 public sealed class LightZone
@@ -80,12 +82,16 @@ public sealed class LightDevice
     public byte Brightness { get; set; } = 255;
     public List<LightZone> Zones { get; } = new();
 
+    /// <summary>Shortest interval between whole-device color writes from software effects.</summary>
+    public int WholeFrameMs { get; init; } = 100;
+
     public string IdText => $"{Vid:X4}:{Pid:X4}";
 
     /// <summary>Human-readable kind derived from VID and API version.</summary>
     public string Kind => (Vid, Api) switch
     {
         (0x0D62, _) => "单键 RGB 键盘",
+        (_, LightApi.Msi) => "MSI 键盘灯",
         (0x187C, LightApi.V4) => "机身灯光控制器",
         (0x187C, _) => "灯光控制器",
         (0x0461, _) or (_, LightApi.V7) => "鼠标",
@@ -94,10 +100,10 @@ public sealed class LightDevice
         _ => "灯光设备",
     };
 
-    public string ApiText => Api == LightApi.Unknown ? "未知接口" : $"API v{(int)Api}";
+    public string ApiText => Api switch { LightApi.Unknown => "未知接口", LightApi.Msi => "MSI Mystic Light", _ => $"API v{(int)Api}" };
     public string Glyph => Kind switch
     {
-        "单键 RGB 键盘" or "外接键盘" => "",
+        "单键 RGB 键盘" or "外接键盘" or "MSI 键盘灯" =>"",
         "鼠标" => "",
         "显示器" => "",
         _ => "",
