@@ -88,10 +88,11 @@ public sealed class LightDevice
     public int WholeFrameMs { get; init; } = 100;
 
     /// <summary>
-    /// False for controllers that store every change in their own memory (MSI GK30): software
-    /// effects never stream frames to them and run a similar firmware effect instead.
+    /// False for controllers that store every change in their own memory (MSI GK30, unless the
+    /// user turned on its live frames): software effects then run a similar firmware effect
+    /// instead of streaming frames.
     /// </summary>
-    public bool AcceptsFrames { get; init; } = true;
+    public bool AcceptsFrames { get; set; } = true;
 
     public string IdText => $"{Vid:X4}:{Pid:X4}";
 

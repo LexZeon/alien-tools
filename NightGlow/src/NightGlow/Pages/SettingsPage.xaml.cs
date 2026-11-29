@@ -22,6 +22,8 @@ public sealed partial class SettingsPage : Page
         ThemeRadios.SelectedIndex = Math.Max(0, Array.IndexOf(Themes, App.Settings.Theme));
         TraySwitch.IsOn = App.Settings.CloseToTray;
         StartupSwitch.IsOn = SystemInfo.StartWithWindows;
+        Gk30LiveSwitch.IsOn = App.Lighting.Gk30LiveFrames;
+        Gk30Card.Visibility = App.Lighting.HasGk30 || App.Lighting.Gk30LiveFrames ? Visibility.Visible : Visibility.Collapsed;
         _loading = false;
 
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
@@ -65,6 +67,12 @@ public sealed partial class SettingsPage : Page
             _loading = false;
         }
         StartupNote.Visibility = Visibility.Visible;
+    }
+
+    private async void Gk30LiveSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        await App.Lighting.SetGk30LiveFramesAsync(Gk30LiveSwitch.IsOn);
     }
 
     private async void Rescan_Click(object sender, RoutedEventArgs e)

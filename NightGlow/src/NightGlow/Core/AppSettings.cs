@@ -35,6 +35,15 @@ public sealed class AppSettings
     /// <summary>"VID:PID/id" -> key scan code (extended keys + 0xE000), from key calibration.</summary>
     public Dictionary<string, int> KeyMap { get; set; } = new();
 
+    /// <summary>
+    /// MSI GK30: stream software-effect frames to it (off by default). The keyboard keeps every
+    /// setting in its own memory, so frequent writes may wear that memory out.
+    /// </summary>
+    public bool Gk30LiveFrames { get; set; }
+
+    /// <summary>Zones the user made from any lights (box-selected on the effects page), each with its own color.</summary>
+    public List<CustomZone> CustomZones { get; set; } = new();
+
     // background running
     /// <summary>Closing the window keeps NightGlow in the notification area, so software effects keep running.</summary>
     public bool CloseToTray { get; set; } = true;
@@ -70,6 +79,17 @@ public sealed class AppSettings
         }
         catch { /* settings are a convenience */ }
     }
+}
+
+/// <summary>A user zone: any set of lights, from any devices, with its own color.</summary>
+public sealed class CustomZone
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "";
+    public string Color { get; set; } = "#35D6E8";
+
+    /// <summary>"VID:PID/id" of every light in the zone.</summary>
+    public List<string> Lights { get; set; } = new();
 }
 
 /// <summary>An applied effect with its regions and parameters (stored in settings.json).</summary>

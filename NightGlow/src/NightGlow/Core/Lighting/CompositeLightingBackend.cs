@@ -6,7 +6,7 @@ namespace NightGlow.Core.Lighting;
 /// backend that reported the device. Device numbers must not overlap, so extra backends number
 /// their devices from their own base (<see cref="MsiGk30Backend.IndexBase"/>).
 /// </summary>
-public sealed class CompositeLightingBackend : ILightingBackend
+public sealed class CompositeLightingBackend : ILightingBackend, ISoftwareStandIn
 {
     private readonly ILightingBackend[] _backends;
     private readonly object _gate = new();
@@ -46,10 +46,12 @@ public sealed class CompositeLightingBackend : ILightingBackend
 
     public bool SetColor(int device, ushort lightId, Rgb color) => Of(device)?.SetColor(device, lightId, color) ?? false;
     public bool SetColors(int device, IReadOnlyList<(ushort Id, Rgb Color)> items) => Of(device)?.SetColors(device, items) ?? false;
+    public bool SetFrame(int device, IReadOnlyList<(ushort Id, Rgb Color)> items) => Of(device)?.SetFrame(device, items) ?? false;
     public bool SetAction(int device, ushort lightId, IReadOnlyList<LightAction> actions) => Of(device)?.SetAction(device, lightId, actions) ?? false;
     public bool SetHardwareEffect(int device, HardwareEffect effect, byte tempo, ColorMode mode, Rgb c1, Rgb c2) =>
         Of(device)?.SetHardwareEffect(device, effect, tempo, mode, c1, c2) ?? false;
     public bool SetBrightness(int device, byte brightness, bool includePower) => Of(device)?.SetBrightness(device, brightness, includePower) ?? false;
     public bool Update(int device) => Of(device)?.Update(device) ?? false;
     public bool SetLightName(int device, ushort lightId, string name, ushort flags) => Of(device)?.SetLightName(device, lightId, name, flags) ?? false;
+    public bool RunStandIn(int device, EffectDefinition fx, EffectParameters p) => Of(device) is ISoftwareStandIn s && s.RunStandIn(device, fx, p);
 }

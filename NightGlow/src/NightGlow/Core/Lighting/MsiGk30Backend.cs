@@ -72,11 +72,15 @@ internal static class VigorGk30
 /// <summary>
 /// MSI Vigor GK30 external keyboard, driven with plain HID feature reports from managed code
 /// (x64 and ARM64). It runs next to the main backend (see <see cref="CompositeLightingBackend"/>).
-/// The keyboard stores every setting it receives, so it never gets software-effect frames
-/// (<see cref="LightDevice.AcceptsFrames"/> is false): NightGlow only writes when the user
-/// changes something, never the same report twice, and at most every <see cref="MinGapMs"/>.
+/// The keyboard stores every setting it receives, so by default it gets no software-effect
+/// frames (<see cref="LightDevice.AcceptsFrames"/> is false) unless the user opts in with
+/// <see cref="LiveFrames"/>: NightGlow writes when the user changes something, never the same
+/// report twice, and at most every <see cref="MinGapMs"/>.
+/// What its modes look like (checked on the keyboard): rainbow and meteor move in rainbow
+/// colors by themselves; breathing uses one color, or changes color each breath ("random");
+/// ripple (rainbow) and dimming (one color) light only the keys being pressed.
 /// </summary>
-public sealed class MsiGk30Backend : ILightingBackend
+public sealed class MsiGk30Backend : ILightingBackend, ISoftwareStandIn
 {
     public const ushort Vid = 0x0DB0, Pid = 0x0B30;
 
@@ -95,6 +99,8 @@ public sealed class MsiGk30Backend : ILightingBackend
         public Program Program = Program.None;
         public byte Mode = VigorGk30.Static;
         public Rgb Color = Rgb.White;
+        public bool RandomColors;      // breathing: a new color each breath
+        public byte Direction = 1;     // rainbow, meteor: 1 = left to right
         public byte Speed = 2;
         public readonly Rgb[] Zone = Enumerable.Repeat(Rgb.White, VigorGk30.Zones).ToArray();
         public byte Brightness = 255;
@@ -106,6 +112,12 @@ public sealed class MsiGk30Backend : ILightingBackend
     private readonly List<Dev> _devs = new();
 
     public bool IsSimulated => false;
+
+    /// <summary>
+    /// The user's opt-in: take software-effect frames (at most one write per <see cref="MinGapMs"/>,
+    /// unchanged frames skipped). Off: software effects run a firmware stand-in instead.
+    /// </summary>
+    public bool LiveFrames { get; set; }
 
     private static IEnumerable<Hid.Info> FindKnown() =>
         Hid.Find(Vid).Where(i => i.Pid == Pid && i.UsagePage == 0xFF01 && i.Usage == 0x01 && i.FeatureLength >= VigorGk30.Length);
@@ -134,7 +146,7 @@ public sealed class MsiGk30Backend : ILightingBackend
                 {
                     Index = IndexBase + _devs.Count - 1, Vid = info.Vid, Pid = info.Pid, Api = LightApi.MsiGk30,
                     Name = string.IsNullOrWhiteSpace(info.Product) ? "MSI GK30" : info.Product.Trim(),
-                    HasHardwareEffects = true, AcceptsFrames = false,
+                    HasHardwareEffects = true, AcceptsFrames = LiveFrames,
                 };
                 for (ushort z = 0; z < VigorGk30.Zones; z++)
                     ld.Zones.Add(new LightZone { Id = z, Name = $"GK30 {z + 1}区" });
@@ -181,6 +193,18 @@ public sealed class MsiGk30Backend : ILightingBackend
         }
     }
 
+    /// <summary>A live software-effect frame: dropped (zones staged) while the last write is too recent.</summary>
+    public bool SetFrame(int device, IReadOnlyList<(ushort Id, Rgb Color)> items)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            foreach (var (id, c) in items) Stage(d, id, c);
+            if (Environment.TickCount64 - d.LastWrite < MinGapMs) return true; // the next frame carries newer colors
+            return Send(d);
+        }
+    }
+
     private static void Stage(Dev d, ushort lightId, Rgb color)
     {
         if (d.Program != Program.Zones)
@@ -196,29 +220,105 @@ public sealed class MsiGk30Backend : ILightingBackend
     public bool SetAction(int device, ushort lightId, IReadOnlyList<LightAction> actions) =>
         actions.Count > 0 && SetColors(device, new[] { (lightId, actions[0].Color) });
 
+    /// <summary>NightGlow tempo 1 (fast) .. 10 (slow) -> keyboard speed 3 .. 1 (3 assumed fastest).</summary>
+    private static byte SpeedOf(byte tempo) => tempo <= 3 ? (byte)3 : tempo <= 7 ? (byte)2 : (byte)1;
+
+    private static int Value(Rgb c) => Math.Max(c.R, Math.Max(c.G, c.B));
+
     /// <summary>NightGlow's firmware effects, mapped onto the keyboard's own.</summary>
     public bool SetHardwareEffect(int device, HardwareEffect effect, byte tempo, ColorMode mode, Rgb c1, Rgb c2)
     {
         lock (_gate)
         {
             if (Get(device) is not { } d) return false;
-            // NightGlow tempo 1 (fast) .. 10 (slow) -> keyboard speed 3 (fast) .. 1 (slow)
-            d.Speed = tempo <= 3 ? (byte)3 : tempo <= 7 ? (byte)2 : (byte)1;
+            d.Speed = SpeedOf(tempo);
+            d.RandomColors = false;
+            d.Direction = 1;
+            if (effect == HardwareEffect.DualWave)
+            {
+                // two colors side by side (the keyboard has no two-color animation)
+                for (int z = 0; z < VigorGk30.Zones; z++) d.Zone[z] = z % 2 == 0 ? c1 : c2;
+                d.Program = Program.Zones;
+                return Send(d);
+            }
             // two-color effects: the keyboard shows one color, take the brighter one
-            var bright = Math.Max(c2.R, Math.Max(c2.G, c2.B)) > Math.Max(c1.R, Math.Max(c1.G, c1.B)) ? c2 : c1;
+            var bright = Value(c2) > Value(c1) ? c2 : c1;
             (d.Program, d.Mode, d.Color) = effect switch
             {
                 HardwareEffect.Off => (Program.Off, VigorGk30.Off, d.Color),
                 HardwareEffect.Breathing or HardwareEffect.Pulse => (Program.Effect, VigorGk30.Breathing, c1),
-                HardwareEffect.Morph => (Program.Effect, VigorGk30.Breathing, bright),
-                HardwareEffect.Rainbow => (Program.Effect, VigorGk30.Rainbow, d.Color),
                 HardwareEffect.SideWave when mode == ColorMode.Spectrum => (Program.Effect, VigorGk30.Rainbow, d.Color),
-                HardwareEffect.SideWave or HardwareEffect.DualWave or HardwareEffect.Laser => (Program.Effect, VigorGk30.Meteor, d.Color),
-                HardwareEffect.Bounce => (Program.Effect, VigorGk30.Ripple, d.Color),
+                // single-color moving effects: no such mode, so breathe in that color
+                HardwareEffect.SideWave or HardwareEffect.Bounce => (Program.Effect, VigorGk30.Breathing, c1),
+                HardwareEffect.Morph => (Program.Effect, VigorGk30.Breathing, bright),
+                HardwareEffect.Laser => (Program.Effect, VigorGk30.Meteor, d.Color),
                 _ => (Program.Effect, VigorGk30.Static, c1),
             };
+            // spectrum cycle: every key changes color together, like breathing in a new color each time
+            if (effect == HardwareEffect.Rainbow) (d.Program, d.Mode, d.RandomColors) = (Program.Effect, VigorGk30.Breathing, true);
             return Send(d);
         }
+    }
+
+    /// <summary>
+    /// Closest moving firmware effect for a software effect. Rainbow palettes (four or more hue
+    /// families) run the keyboard's rainbow or meteor; color cycle and effects with three or more
+    /// hue families (nebula) breathe in a new color each time; the rest (aurora, fire, stars,
+    /// two-color palettes) breathe in their main color. The keyboard has no moving effect in
+    /// chosen colors other than breathing.
+    /// </summary>
+    public bool RunStandIn(int device, EffectDefinition fx, EffectParameters p)
+    {
+        lock (_gate)
+        {
+            if (Get(device) is not { } d) return false;
+            d.Speed = SpeedOf(p.KeyboardTempo);
+            d.RandomColors = false;
+            d.Direction = p.Direction == WaveDirection.RightToLeft ? (byte)0 : (byte)1;
+
+            var samples = Enumerable.Range(0, 12).Select(i => ColorAt(fx, p, i / 12.0)).ToArray();
+            var families = samples.Where(c => Value(c) >= 48)
+                .GroupBy(c => VigorGk30.ColorIndex(c)!.Value)
+                .OrderByDescending(g => g.Count()).ThenByDescending(g => g.Max(Value))
+                .ToList();
+            bool rainbow = families.Count >= 4;
+            var main = families.Count > 0 ? families[0].MaxBy(Value) : p.Color1;
+
+            void Effect(byte mode, Rgb color, bool random = false) =>
+                (d.Program, d.Mode, d.Color, d.RandomColors) = (Program.Effect, mode, color, random);
+
+            // three or more hue families (nebula, sunset, ...): a new color each breath; fewer: the main color
+            bool multi = families.Count >= 3;
+            switch (fx.Id)
+            {
+                case "sw-breath":
+                    Effect(VigorGk30.Breathing, Value(p.Color2) > Value(p.Color1) ? p.Color2 : p.Color1);
+                    break;
+                case "sw-cycle":
+                    Effect(VigorGk30.Breathing, main, random: families.Count >= 2);
+                    break;
+                case "sp-wave":
+                    if (rainbow) Effect(VigorGk30.Rainbow, main); else Effect(VigorGk30.Breathing, main, random: multi);
+                    break;
+                case "sp-plasma":
+                case "sp-laser":
+                    if (rainbow) Effect(VigorGk30.Meteor, main); else Effect(VigorGk30.Breathing, main, random: multi);
+                    break;
+                default:
+                    Effect(VigorGk30.Breathing, main, random: multi);
+                    break;
+            }
+            return Send(d);
+        }
+    }
+
+    /// <summary>The colors a software effect is made of, at position u (0..1).</summary>
+    private static Rgb ColorAt(EffectDefinition fx, EffectParameters p, double u)
+    {
+        if (fx.HasPalette || fx.FixedPalette is not null) return p.GetPalette(fx).Sample(u);
+        if (fx.ColorCount > 0) return fx.ColorCount == 1 || u < 0.5 ? p.Color1 : p.Color2;
+        var hex = fx.PreviewColors;
+        return hex.Length > 0 && Rgb.TryParse(hex[(int)(u * hex.Length) % hex.Length], out var c) ? c : p.Color1;
     }
 
     /// <summary>Three brightness steps on the keyboard; 0 turns it off. The current program is sent again.</summary>
@@ -249,18 +349,20 @@ public sealed class MsiGk30Backend : ILightingBackend
             case Program.Effect:
             {
                 // effects whose colors come from the keyboard itself: full color for the brightness step
-                bool ownColors = d.Mode is VigorGk30.Rainbow or VigorGk30.Meteor or VigorGk30.Ripple;
+                bool ownColors = d.Mode is VigorGk30.Rainbow or VigorGk30.Meteor or VigorGk30.Ripple
+                    || (d.Mode == VigorGk30.Breathing && d.RandomColors);
                 byte level = VigorGk30.Level(ownColors ? Rgb.White : d.Color, d.Brightness);
                 if (level == 0) return off;
                 byte color = ownColors ? (byte)0 : VigorGk30.ColorIndex(d.Color) ?? 0;
                 return d.Mode switch
                 {
                     VigorGk30.Static => VigorGk30.Report(VigorGk30.Static, color, brightness: level),
-                    // breathing numbers its colors from 1 (0 = random colors)
-                    VigorGk30.Breathing => VigorGk30.Report(VigorGk30.Breathing, (byte)(color + 1), speed: d.Speed, brightness: level),
-                    // direction 1 = towards the right (OpenRGB's "right"; to be checked on the keyboard)
-                    VigorGk30.Rainbow or VigorGk30.Meteor => VigorGk30.Report(d.Mode, direction: 1, speed: d.Speed, brightness: level),
-                    _ => VigorGk30.Report(d.Mode, color, speed: d.Speed, brightness: level),
+                    // breathing numbers its colors from 1 (0 = a new color each breath)
+                    VigorGk30.Breathing => VigorGk30.Report(VigorGk30.Breathing, d.RandomColors ? (byte)0 : (byte)(color + 1), speed: d.Speed, brightness: level),
+                    // direction 1 = left to right (checked on the keyboard)
+                    VigorGk30.Rainbow or VigorGk30.Meteor => VigorGk30.Report(d.Mode, direction: d.Direction, speed: d.Speed, brightness: level),
+                    VigorGk30.Ripple => VigorGk30.Report(VigorGk30.Ripple, speed: d.Speed, brightness: level),
+                    _ => VigorGk30.Report(d.Mode, color, speed: d.Speed, brightness: level), // dimming: one color
                 };
             }
             case Program.Zones:

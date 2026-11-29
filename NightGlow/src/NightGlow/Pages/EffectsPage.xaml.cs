@@ -21,12 +21,20 @@ public static class EffectVisuals
     }
 }
 
-/// <summary>One selectable region (keyboard, ring, logo, other).</summary>
+/// <summary>One selectable region (keyboard, ring, logo, other) or user zone.</summary>
 public sealed partial class RegionChip : ObservableObject
 {
-    public required RegionKind Kind { get; init; }
-    public string Name => Regions.Name(Kind);
-    public string Glyph => Regions.Glyph(Kind);
+    public RegionKind? Kind { get; init; }
+    public CustomZone? Zone { get; init; }
+    public bool IsRegion => Kind is not null;
+    public bool IsZone => Zone is not null;
+    public string Glyph => Kind is { } k ? Regions.Glyph(k) : "";
+
+    /// <summary>Selection key: the region name, or "zone:id".</summary>
+    public string Key => Kind is { } k ? k.ToString() : LightingService.ZonePrefix + Zone!.Id;
+
+    [ObservableProperty] private string _name = "";
+    [ObservableProperty] private Brush? _swatch;
     [ObservableProperty] private bool _isChecked;
     [ObservableProperty] private bool _isAvailable = true;
     [ObservableProperty] private string _note = "";
@@ -35,9 +43,20 @@ public sealed partial class RegionChip : ObservableObject
     partial void OnIsCheckedChanged(bool value) => CheckedChanged?.Invoke(this, EventArgs.Empty);
 }
 
+/// <summary>A user zone in the "my zones" list.</summary>
+public sealed partial class UserZoneRow : ObservableObject
+{
+    public required CustomZone Zone { get; init; }
+    [ObservableProperty] private string _name = "";
+    [ObservableProperty] private Brush? _swatch;
+    [ObservableProperty] private string _countText = "";
+}
+
 public sealed partial class EffectsPage : Page, IRefreshable
 {
-    private readonly List<RegionChip> _chips = new();
+    private readonly System.Collections.ObjectModel.ObservableCollection<RegionChip> _chips = new();
+    private readonly System.Collections.ObjectModel.ObservableCollection<UserZoneRow> _zoneRows = new();
+    private readonly HashSet<string> _picked = new();   // lights picked with box selection ("VID:PID/id")
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     // changes are applied right away (like a vendor control center), debounced so slider drags stay smooth
     private readonly DispatcherTimer _applyTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -56,17 +75,19 @@ public sealed partial class EffectsPage : Page, IRefreshable
         foreach (var (_, name, glyph) in WaveDirections.All) DirectionBox.Items.Add($"{glyph}   {name}");
         foreach (var k in Regions.All)
         {
-            var chip = new RegionChip { Kind = k };
+            var chip = new RegionChip { Kind = k, Name = Regions.Name(k) };
             chip.CheckedChanged += Chip_CheckedChanged;
             _chips.Add(chip);
         }
         RegionList.ItemsSource = _chips;
+        ZoneList.ItemsSource = _zoneRows;
         LaptopView.RegionTapped += (_, kind) =>
         {
             var chip = _chips.First(c => c.Kind == kind);
             if (chip.IsAvailable) chip.IsChecked = !chip.IsChecked;
         };
         LaptopView.SurfaceTapped += (_, pos) => App.Lighting.Ripples.Add(pos.X, pos.Y);
+        LaptopView.LightsPicked += LaptopView_LightsPicked;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -83,7 +104,8 @@ public sealed partial class EffectsPage : Page, IRefreshable
         RainSwitch.IsOn = s.AutoRain;
         DurationSlider.Value = Math.Clamp(s.Duration, 1, 10);
         ModeButtons.SelectedIndex = (int)App.Lighting.Mode;
-        foreach (var chip in _chips) chip.IsChecked = s.SelectedRegions.Contains(chip.Kind.ToString());
+        RebuildZones();
+        foreach (var chip in _chips) chip.IsChecked = s.SelectedRegions.Contains(chip.Key);
         UpdateSwatches();
 
         App.Lighting.LayoutChanged += Lighting_LayoutChanged;
@@ -129,7 +151,14 @@ public sealed partial class EffectsPage : Page, IRefreshable
         UpdateRegions();
     }
 
-    private IEnumerable<RegionKind> SelectedKinds => _chips.Where(c => c.IsChecked && c.IsAvailable).Select(c => c.Kind);
+    private IEnumerable<RegionKind> SelectedKinds => _chips.Where(c => c.IsChecked && c.IsAvailable && c.Kind is not null).Select(c => c.Kind!.Value);
+
+    /// <summary>Selected regions and zones as selection keys ("Keyboard", "zone:id").</summary>
+    private List<string> SelectedKeys => _chips.Where(c => c.IsChecked && c.IsAvailable).Select(c => c.Key).ToList();
+
+    private IEnumerable<string> SelectedZoneLights => _chips.Where(c => c.IsChecked && c.IsAvailable && c.Zone is not null).SelectMany(c => c.Zone!.Lights);
+
+    private void ShowSelection() => LaptopView.SetSelected(SelectedKinds, SelectedZoneLights);
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
@@ -138,10 +167,10 @@ public sealed partial class EffectsPage : Page, IRefreshable
 
     private void Chip_CheckedChanged(object? sender, EventArgs e)
     {
-        LaptopView.SetSelected(SelectedKinds);
+        ShowSelection();
         if (_loading) return;
         StopDemoOnUserChange();
-        App.Settings.SelectedRegions = _chips.Where(c => c.IsChecked).Select(c => c.Kind.ToString()).ToList();
+        App.Settings.SelectedRegions = _chips.Where(c => c.IsChecked).Select(c => c.Key).ToList();
         UpdateRegionNote();
         ScheduleApply();
     }
@@ -151,7 +180,19 @@ public sealed partial class EffectsPage : Page, IRefreshable
         var layout = App.Lighting.Layout;
         foreach (var chip in _chips)
         {
-            var region = layout.Get(chip.Kind);
+            if (chip.Zone is { } zone)
+            {
+                // a user zone: available when at least one of its lights is present
+                var pts = App.Lighting.PointsFor(new[] { chip.Key });
+                chip.IsAvailable = pts.Count > 0;
+                var zr = new LightRegion { Kind = RegionKind.Other };
+                zr.Points.AddRange(pts);
+                var (zok, znote) = _fx is null || pts.Count == 0 ? (true, "") : LightingService.Supports(zr, _fx);
+                chip.IsAvailable &= zok;
+                chip.Note = pts.Count == 0 ? "这个分区的灯现在都不在" : $"{pts.Count} 个灯 · {znote}";
+                continue;
+            }
+            var region = layout.Get(chip.Kind!.Value);
             if (region is null)
             {
                 chip.IsAvailable = false;
@@ -162,13 +203,13 @@ public sealed partial class EffectsPage : Page, IRefreshable
             chip.IsAvailable = ok;
             chip.Note = $"{region.Points.Count} 个灯 · {note}";
         }
-        LaptopView.SetSelected(SelectedKinds);
+        ShowSelection();
         UpdateRegionNote();
     }
 
     private void UpdateRegionNote()
     {
-        var missing = _chips.Where(c => !c.IsAvailable && App.Lighting.Layout.Get(c.Kind) is null).Select(c => c.Name).ToList();
+        var missing = _chips.Where(c => c.Kind is { } k && !c.IsAvailable && App.Lighting.Layout.Get(k) is null).Select(c => c.Name).ToList();
         var kb = App.Lighting.Layout.Get(RegionKind.Keyboard);
         var parts = new List<string>();
         if (kb is { IsWholeDevice: true } && _fx?.Kind == EffectKind.Software)
@@ -195,7 +236,7 @@ public sealed partial class EffectsPage : Page, IRefreshable
         FxDesc.Text = _fx.Description;
         UpdateOptionRows();
         LaptopView.InteractiveMode = _fx.Interactive;
-        CanvasHint.Text = _fx.Interactive ? "点击任意位置放出波纹 · 区域在右侧选择" : "点击区域选中或取消";
+        UpdateCanvasHint();
         UpdateRegions();
         StopDemoOnUserChange(demoControl: true);
         ScheduleApply();
@@ -271,6 +312,14 @@ public sealed partial class EffectsPage : Page, IRefreshable
             ? App.Lighting.Ripples.Frame(now, SpatialEffects.RippleLife(p.Speed), p.AutoRain, SpatialEffects.RainEvery(p.Speed))
             : Array.Empty<RippleField.Drop>();
 
+        bool zones = fx.Id == EffectCatalog.ZoneColorsId;
+        LaptopView.ShowAllLights = zones;
+        if (zones)
+        {
+            double k = p.Brightness / 255.0;
+            LaptopView.Render(pt => (App.Lighting.ZoneColor(pt) ?? Rgb.Black).Scale(k));
+            return;
+        }
         LaptopView.Render(pt =>
         {
             // a keyboard without key map gets one color for all keys in software effects:
@@ -323,23 +372,27 @@ public sealed partial class EffectsPage : Page, IRefreshable
     private async Task ApplyNowAsync()
     {
         if (_fx is null) return;
-        var kinds = SelectedKinds.ToList();
-        var points = App.Lighting.Layout.PointsIn(kinds);
-        if (points.Count == 0) { ApplyStatus.Text = "请先选择至少一个区域。"; return; }
         var fx = _fx;
-        await App.Lighting.ApplyEffectAsync(fx, Params(), points);
+        bool zones = fx.Id == EffectCatalog.ZoneColorsId;
+        var kinds = SelectedKinds.ToList();
+        var keys = SelectedKeys;
+        var points = App.Lighting.PointsFor(keys);
+        if (zones && App.Lighting.Zones.Count == 0) { ApplyStatus.Text = "还没有分区：先点「框选灯光」框住一些灯，再点「用选中的灯新建分区」。"; return; }
+        if (!zones && points.Count == 0) { ApplyStatus.Text = "请先选择至少一个区域。"; return; }
+        await App.Lighting.ApplyEffectAsync(fx, Params(), points, keys);
         App.Settings.EffectId = fx.Id;
         App.Settings.Save();
         _loading = true;
         ModeButtons.SelectedIndex = (int)App.Lighting.Mode; // applying returns to normal mode
         _loading = false;
-        var names = string.Join("、", kinds.Select(Regions.Name));
+        var names = zones ? "所有分区" : string.Join("、", _chips.Where(c => c.IsChecked && c.IsAvailable).Select(c => c.Name));
+        bool keyboardCovered = kinds.Contains(RegionKind.Keyboard) || points.Any(pt => pt.Region == RegionKind.Keyboard);
         ApplyStatus.Text = App.Lighting.IsSimulated
             ? $"演示模式：“{fx.Name}”→ {names}（没有发送到硬件）。"
             : $"已应用“{fx.Name}”→ {names}。" + (fx.Kind == EffectKind.Software
                 ? (App.Settings.CloseToTray ? "关闭窗口后 NightGlow 在托盘里继续运行灯效。" : "退出 NightGlow 后灯光停在最后一帧。")
                 : "")
-              + (!kinds.Contains(RegionKind.Keyboard) && App.Lighting.Layout.Get(RegionKind.Keyboard) is not null ? " 注意：键盘没有选中，键盘不会变。" : "");
+              + (!zones && !keyboardCovered && App.Lighting.Layout.Get(RegionKind.Keyboard) is not null ? " 注意：键盘没有选中，键盘不会变。" : "");
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e)
@@ -347,6 +400,165 @@ public sealed partial class EffectsPage : Page, IRefreshable
         StopDemo();
         App.Lighting.StopSoftwareEffect();
         ApplyStatus.Text = "软件灯效已停止，灯光保持最后一帧。";
+    }
+
+    // ---- box selection and user zones ----
+
+    private static readonly string[] ZoneColors = { "#FF3B3B", "#35D6E8", "#3BFF6E", "#FFB13B", "#8B5CF6", "#FF2FB4", "#FFFFFF", "#0A5CFF" };
+
+    private void BoxSelect_Toggled(object sender, RoutedEventArgs e)
+    {
+        bool on = BoxSelectToggle.IsChecked == true;
+        StopDemoOnUserChange();
+        LaptopView.SelectMode = on;
+        UpdateCanvasHint();
+    }
+
+    private void UpdateCanvasHint() =>
+        CanvasHint.Text = LaptopView.SelectMode ? "拖动框选 · Ctrl 加选 · Alt 减选 · 单击切换一个灯"
+            : _fx?.Interactive == true ? "点击任意位置放出波纹 · 区域在右侧选择" : "点击区域选中或取消";
+
+    private void LaptopView_LightsPicked(object? sender, (IReadOnlyList<LayoutPoint> Points, Controls.LaptopCanvas.PickOp Op) e)
+    {
+        var keys = e.Points.Select(pt => SpatialLayout.Key(pt.Device, pt.LightId)).ToList();
+        switch (e.Op)
+        {
+            case Controls.LaptopCanvas.PickOp.Replace: _picked.Clear(); _picked.UnionWith(keys); break;
+            case Controls.LaptopCanvas.PickOp.Add: _picked.UnionWith(keys); break;
+            case Controls.LaptopCanvas.PickOp.Remove: _picked.ExceptWith(keys); break;
+            default:
+                foreach (var k in keys)
+                    if (!_picked.Remove(k)) _picked.Add(k);
+                break;
+        }
+        ShowPicked();
+    }
+
+    private void ShowPicked()
+    {
+        LaptopView.SetPicked(_picked);
+        PickText.Text = _picked.Count > 0 ? $"已选 {_picked.Count} 个灯" : LaptopView.SelectMode ? "还没选中灯" : "";
+        NewZoneButton.IsEnabled = _picked.Count > 0;
+        ClearPickButton.IsEnabled = _picked.Count > 0;
+    }
+
+    private void ClearPick_Click(object sender, RoutedEventArgs e)
+    {
+        _picked.Clear();
+        ShowPicked();
+    }
+
+    private void NewZone_Click(object sender, RoutedEventArgs e)
+    {
+        if (_picked.Count == 0) return;
+        StopDemoOnUserChange();
+        var used = App.Lighting.Zones.Select(z => z.Name).ToHashSet();
+        int n = 1;
+        while (used.Contains($"分区 {n}")) n++;
+        Rgb.TryParse(ZoneColors[App.Lighting.Zones.Count % ZoneColors.Length], out var color);
+        var zone = App.Lighting.AddZone($"分区 {n}", color, _picked);
+        _picked.Clear();
+        ShowPicked();
+        RebuildZones();
+        ApplyStatus.Text = $"已新建「{zone.Name}」（{zone.Lights.Count} 个灯）。点它左边的色块换颜色。";
+        // show the zones right away
+        if (_fx?.Id == EffectCatalog.ZoneColorsId) ScheduleApply();
+        else EffectGrid.SelectedItem = EffectCatalog.Find(EffectCatalog.ZoneColorsId);
+    }
+
+    /// <summary>Zone chips (after the region chips) and the "my zones" rows, from the saved zones.</summary>
+    private void RebuildZones()
+    {
+        var selected = App.Settings.SelectedRegions.ToHashSet();
+        foreach (var old in _chips.Where(c => c.IsZone).ToList())
+        {
+            old.CheckedChanged -= Chip_CheckedChanged;
+            _chips.Remove(old);
+        }
+        _zoneRows.Clear();
+        foreach (var z in App.Lighting.Zones)
+        {
+            var brush = new SolidColorBrush((Rgb.TryParse(z.Color, out var c) ? c : Rgb.White).ToColor());
+            var chip = new RegionChip { Zone = z, Name = z.Name, Swatch = brush, IsChecked = selected.Contains(LightingService.ZonePrefix + z.Id) };
+            chip.CheckedChanged += Chip_CheckedChanged;
+            _chips.Add(chip);
+            _zoneRows.Add(new UserZoneRow { Zone = z, Name = z.Name, Swatch = brush, CountText = $"{z.Lights.Count} 个灯" });
+        }
+        if (!_loading) UpdateRegions();
+    }
+
+    private static UserZoneRow? RowOf(object sender) => (sender as FrameworkElement)?.Tag as UserZoneRow;
+
+    /// <summary>After a zone changed: save, refresh the lists, and show it if the zone colors are on.</summary>
+    private void ZoneEdited(bool relight)
+    {
+        App.Lighting.ZonesEdited();
+        RebuildZones();
+        if (relight && _fx?.Id == EffectCatalog.ZoneColorsId) ScheduleApply();
+    }
+
+    private void ZoneColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        var start = Rgb.TryParse(row.Zone.Color, out var c0) ? c0 : Rgb.White;
+        var picker = new ColorPicker { IsAlphaEnabled = false, ColorSpectrumShape = ColorSpectrumShape.Ring, Color = start.ToColor() };
+        var flyout = new Flyout { Content = picker };
+        flyout.Closed += (_, _) =>
+        {
+            var c = Rgb.FromColor(picker.Color);
+            if (c == start) return;
+            StopDemoOnUserChange();
+            row.Zone.Color = c.ToHex();
+            ZoneEdited(relight: true);
+        };
+        flyout.ShowAt((FrameworkElement)sender);
+    }
+
+    private void ZoneName_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        var name = (sender as TextBox)?.Text.Trim() ?? "";
+        if (name.Length == 0 || name == row.Zone.Name) { row.Name = row.Zone.Name; return; }
+        row.Zone.Name = name;
+        ZoneEdited(relight: false);
+    }
+
+    private void ZonePick_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        _picked.Clear();
+        _picked.UnionWith(row.Zone.Lights);
+        BoxSelectToggle.IsChecked = true;
+        ShowPicked();
+    }
+
+    private void ZoneReplace_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        if (_picked.Count == 0) { ApplyStatus.Text = "先用「框选灯光」选中要放进这个分区的灯。"; return; }
+        row.Zone.Lights = _picked.ToList();
+        _picked.Clear();
+        ShowPicked();
+        ZoneEdited(relight: true);
+    }
+
+    private void ZoneAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        if (_picked.Count == 0) { ApplyStatus.Text = "先用「框选灯光」选中要加入这个分区的灯。"; return; }
+        row.Zone.Lights = row.Zone.Lights.Union(_picked).ToList();
+        _picked.Clear();
+        ShowPicked();
+        ZoneEdited(relight: true);
+    }
+
+    private void ZoneDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        App.Lighting.DeleteZone(row.Zone);
+        RebuildZones();
+        ApplyStatus.Text = $"已删除「{row.Zone.Name}」。";
+        if (_fx?.Id == EffectCatalog.ZoneColorsId) ScheduleApply();
     }
 
     // ---- one-click showcase: plays the effects one after another, with a caption ----

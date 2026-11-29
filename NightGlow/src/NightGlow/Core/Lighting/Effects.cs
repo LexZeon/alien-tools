@@ -79,6 +79,9 @@ public sealed record EffectParameters(Rgb Color1, Rgb Color2, int Speed /* 1..10
 
 public static class EffectCatalog
 {
+    /// <summary>Every user zone in its own color (see <see cref="CustomZone"/>).</summary>
+    public const string ZoneColorsId = "zone-colors";
+
     private static readonly string[] Rainbow = { "#FF3B3B", "#FFB13B", "#F5FF3B", "#3BFF6E", "#3BD8FF", "#5B3BFF", "#E23BFF" };
 
     /// <summary>NightGlow's own default blue for the one-click "default color" preset.</summary>
@@ -108,6 +111,8 @@ public static class EffectCatalog
         new("default-blue", "默认蓝", "一键恢复成蓝色静态灯光，不需要选颜色", EffectKind.Hardware, "", 0, false,
             HardwareEffect.Static, ColorMode.One, LightActionType.Color, new[] { "#0A5CFF", "#0A5CFF" })
             { FixedColor = DefaultBlue },
+        new(ZoneColorsId, "分区配色", "每个自定义分区亮自己的颜色。在预览图上框选灯光建立分区；没分到分区的灯会熄灭", EffectKind.Hardware, "", 0, false,
+            null, ColorMode.One, null, new[] { "#FF3B3B", "#FF3B3B", "#35D6E8", "#35D6E8", "#8B5CF6", "#8B5CF6" }),
         new("rainbow-wave", "硬件彩虹波", "关掉 NightGlow 也保持。颜色和方向由键盘固件决定，不能改；要换配色、方向或更丝滑，请用软件的彩虹波", EffectKind.Hardware, "", 0, true,
             HardwareEffect.SideWave, ColorMode.Spectrum, LightActionType.Morph, Rainbow),
         new("breathing", "呼吸", "颜色缓慢亮起再熄灭", EffectKind.Hardware, "", 1, true,

@@ -26,6 +26,23 @@
 
         <!-- live canvas: click regions to select them, or click anywhere to drop a ripple -->
         <Border Grid.Row="1" CornerRadius="12" Background="#FF07080D" BorderBrush="{ThemeResource NgCardBorderBrush}" BorderThickness="1" Padding="12">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <!-- box selection: pick lights from any region and make a zone of them -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                    <ToggleButton x:Name="BoxSelectToggle" Checked="BoxSelect_Toggled" Unchecked="BoxSelect_Toggled"
+                                  ToolTipService.ToolTip="拖动框住灯光：键盘按键、灯环、Logo、触控板、外接设备都可以">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE7A8;" FontSize="14" /><TextBlock Text="框选灯光" /></StackPanel>
+                    </ToggleButton>
+                    <Button x:Name="NewZoneButton" Click="NewZone_Click" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14" /><TextBlock Text="用选中的灯新建分区" /></StackPanel>
+                    </Button>
+                    <Button x:Name="ClearPickButton" Click="ClearPick_Click" IsEnabled="False" Content="清除选择" />
+                    <TextBlock x:Name="PickText" Style="{StaticResource NgMuted}" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
             <Grid>
                 <ctl:LaptopCanvas x:Name="LaptopView" Height="270" />
                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="8,3" CornerRadius="6" Background="#AA000000" IsHitTestVisible="False">
@@ -38,6 +55,7 @@
                         <TextBlock x:Name="DemoCaptionZh" FontSize="16" Foreground="#CCFFFFFF" />
                     </StackPanel>
                 </Border>
+            </Grid>
             </Grid>
         </Border>
 
@@ -83,7 +101,7 @@
                             <TextBlock Text="区域（亮蓝 = 已选中）" Style="{StaticResource NgMuted}" VerticalAlignment="Center" />
                             <HyperlinkButton Content="全选" HorizontalAlignment="Right" Padding="6,2" Click="SelectAll_Click" />
                         </Grid>
-                        <ItemsControl x:Name="RegionList" Height="140">
+                        <ItemsControl x:Name="RegionList">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="134" ItemHeight="44" />
@@ -95,8 +113,11 @@
                                                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,6,6"
                                                   ToolTipService.ToolTip="{x:Bind Note, Mode=OneWay}">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" />
-                                            <TextBlock Text="{x:Bind Name}" />
+                                            <Grid Width="14">
+                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Visibility="{x:Bind IsRegion}" />
+                                                <Ellipse Width="12" Height="12" Fill="{x:Bind Swatch, Mode=OneWay}" Visibility="{x:Bind IsZone}" />
+                                            </Grid>
+                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" MaxWidth="92" />
                                         </StackPanel>
                                     </ToggleButton>
                                 </DataTemplate>
@@ -172,6 +193,45 @@
                         </Button>
                     </StackPanel>
                     <TextBlock x:Name="ApplyStatus" Style="{StaticResource NgMuted}" FontSize="12" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource NgCard}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="我的分区" Style="{StaticResource NgSectionTitle}" Margin="0" />
+                    <TextBlock x:Name="ZonesHint" Style="{StaticResource NgMuted}" FontSize="12" TextWrapping="Wrap"
+                               Text="点预览图下面的「框选灯光」，拖动框住任意灯光（键盘按键、灯环、Logo、触控板、外接设备），再点「用选中的灯新建分区」。每个分区有自己的颜色，选「分区配色」灯效时一起亮；分区也会出现在上面的区域里，可以单独套用任何灯效。" />
+                    <ItemsControl x:Name="ZoneList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:UserZoneRow">
+                                <Grid ColumnSpacing="6" Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Tag="{x:Bind}" Click="ZoneColor_Click" Padding="6" ToolTipService.ToolTip="改颜色">
+                                        <Border Width="20" Height="20" CornerRadius="4" Background="{x:Bind Swatch, Mode=OneWay}" />
+                                    </Button>
+                                    <TextBox Grid.Column="1" Text="{x:Bind Name, Mode=TwoWay}" Tag="{x:Bind}" LostFocus="ZoneName_LostFocus" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind CountText, Mode=OneWay}" Style="{StaticResource NgMuted}" FontSize="12" VerticalAlignment="Center" />
+                                    <Button Grid.Column="3" Padding="6" ToolTipService.ToolTip="更多">
+                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                        <Button.Flyout>
+                                            <MenuFlyout>
+                                                <MenuFlyoutItem Text="在预览图上选中这些灯" Tag="{x:Bind}" Click="ZonePick_Click" />
+                                                <MenuFlyoutItem Text="换成当前选中的灯" Tag="{x:Bind}" Click="ZoneReplace_Click" />
+                                                <MenuFlyoutItem Text="加入当前选中的灯" Tag="{x:Bind}" Click="ZoneAdd_Click" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="删除分区" Tag="{x:Bind}" Click="ZoneDelete_Click" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
 

@@ -47,21 +47,22 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         _settings = settings;
         _hw = new TaskFactory(new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
         bool gk30 = MsiGk30Backend.IsPresent;
+        _gk30.LiveFrames = settings.Gk30LiveFrames;
         if (NativeMethods.TryProbe(out var reason))
         {
             // the MSI GK30 backend is always there next to real hardware: it finds the keyboard on every rescan
-            Backend = new CompositeLightingBackend(new NativeLightingBackend(), new MsiGk30Backend());
+            Backend = new CompositeLightingBackend(new NativeLightingBackend(), _gk30);
             CoreStatus = "核心库已加载";
         }
         else if (MsiLightingBackend.IsPresent)
         {
             // MSI laptops (also Windows on Arm, where the Alienware core cannot load)
-            Backend = new CompositeLightingBackend(new MsiLightingBackend(), new MsiGk30Backend());
+            Backend = new CompositeLightingBackend(new MsiLightingBackend(), _gk30);
             CoreStatus = "MSI 键盘灯（Mystic Light）";
         }
         else if (gk30)
         {
-            Backend = new MsiGk30Backend();
+            Backend = _gk30;
             CoreStatus = "没有找到机身灯光控制器";
         }
         else
@@ -71,6 +72,31 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         }
         if (gk30) CoreStatus += " · MSI GK30 键盘";
         _engine = new EffectEngine(this);
+    }
+
+    private readonly MsiGk30Backend _gk30 = new();
+
+    /// <summary>An MSI GK30 keyboard is connected.</summary>
+    public bool HasGk30 => Devices.Any(d => d.Api == LightApi.MsiGk30);
+
+    public bool Gk30LiveFrames => _settings.Gk30LiveFrames;
+
+    /// <summary>
+    /// The user's opt-in to stream software-effect frames to the GK30. A running software
+    /// effect is started again so the keyboard switches between frames and its stand-in.
+    /// </summary>
+    public async Task SetGk30LiveFramesAsync(bool on)
+    {
+        _settings.Gk30LiveFrames = on;
+        _settings.Save();
+        var keyboards = Devices.Where(d => d.Api == LightApi.MsiGk30).ToList();
+        await Run(_ =>
+        {
+            _gk30.LiveFrames = on;
+            foreach (var d in keyboards) d.AcceptsFrames = on;
+        });
+        RebuildLayout();
+        if (_settings.LastEffect is not null) await RestoreLastEffectAsync();
     }
 
     internal Task Run(Action<ILightingBackend> work) => _hw.StartNew(() =>
@@ -108,6 +134,68 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // ---- user zones ----
+
+    /// <summary>Selection key of a user zone, next to the region names ("Keyboard", "Ring", ...).</summary>
+    public const string ZonePrefix = "zone:";
+
+    public IReadOnlyList<CustomZone> Zones => _settings.CustomZones;
+    public event EventHandler? ZonesChanged;
+    private Dictionary<string, Rgb>? _zoneColors;
+
+    public CustomZone AddZone(string name, Rgb color, IEnumerable<string> lights)
+    {
+        var z = new CustomZone { Name = name, Color = color.ToHex(), Lights = lights.Distinct().ToList() };
+        _settings.CustomZones.Add(z);
+        ZonesEdited();
+        return z;
+    }
+
+    public void DeleteZone(CustomZone zone)
+    {
+        _settings.CustomZones.Remove(zone);
+        _settings.SelectedRegions.Remove(ZonePrefix + zone.Id);
+        ZonesEdited();
+    }
+
+    /// <summary>Call after changing a zone's name, color or lights.</summary>
+    public void ZonesEdited()
+    {
+        _zoneColors = null;
+        _settings.Save();
+        ZonesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Color of the user zone a light belongs to (a later zone wins over an earlier one).</summary>
+    public Rgb? ZoneColor(LayoutPoint pt)
+    {
+        if (_zoneColors is null)
+        {
+            var map = new Dictionary<string, Rgb>();
+            foreach (var z in _settings.CustomZones)
+                foreach (var key in z.Lights)
+                    map[key] = Rgb.TryParse(z.Color, out var c) ? c : Rgb.White;
+            _zoneColors = map;
+        }
+        return _zoneColors.TryGetValue(SpatialLayout.Key(pt.Device, pt.LightId), out var col) ? col : null;
+    }
+
+    /// <summary>Lights of the selected regions ("Keyboard", ...) and user zones ("zone:id").</summary>
+    public IReadOnlyList<LayoutPoint> PointsFor(IEnumerable<string> targets)
+    {
+        var kinds = new HashSet<RegionKind>();
+        var keys = new HashSet<string>();
+        foreach (var t in targets)
+        {
+            if (t.StartsWith(ZonePrefix, StringComparison.Ordinal))
+            {
+                if (_settings.CustomZones.FirstOrDefault(z => z.Id == t[ZonePrefix.Length..]) is { } zone) keys.UnionWith(zone.Lights);
+            }
+            else if (Enum.TryParse<RegionKind>(t, out var k)) kinds.Add(k);
+        }
+        return Layout.Points.Where(pt => kinds.Contains(pt.Region) || keys.Contains(SpatialLayout.Key(pt.Device, pt.LightId))).ToList();
+    }
+
     public async Task SetZoneColorAsync(LightDevice dev, LightZone zone, Rgb color)
     {
         StopSoftwareEffect();
@@ -140,25 +228,42 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     /// device brightness to <see cref="EffectParameters.Brightness"/>; software effects already
     /// scale their colors by it, so the device itself is set to full brightness.
     /// </summary>
-    public async Task ApplyEffectAsync(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points)
+    /// <param name="targets">The selection the points came from (region names, "zone:id"), saved for the next launch.</param>
+    public async Task ApplyEffectAsync(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points, IReadOnlyList<string>? targets = null)
     {
         _engine.Stop();
-        Remember(fx, p, points);
+        Remember(fx, p, points, targets);
         p = p.For(fx);
         Mode = LightingMode.Normal;
+        if (fx.Id == EffectCatalog.ZoneColorsId)
+        {
+            // every light: its zone's color, or off
+            var lights = Layout.Points.Select(pt => (Pt: pt, Color: ZoneColor(pt) ?? Rgb.Black)).ToList();
+            await Run(b =>
+            {
+                foreach (var group in lights.GroupBy(l => l.Pt.Device.Index))
+                {
+                    var dev = group.First().Pt.Device;
+                    SetDeviceBrightness(b, dev, p.Brightness);
+                    ApplyColors(b, dev, group.ToList());
+                }
+            });
+            ActiveEffectName = fx.Name;
+            return;
+        }
         var devices = points.Select(pt => pt.Device).DistinctBy(d => d.Index).ToList();
+        var lightCount = Layout.Points.GroupBy(pt => pt.Device.Index).ToDictionary(g => g.Key, g => g.Count());
         if (fx.Kind == EffectKind.Software)
         {
-            var (fbEffect, fbMode, fbColor) = FirmwareStandIn(fx, p);
             await Run(b =>
             {
                 foreach (var dev in devices)
                 {
                     if (!dev.AcceptsFrames)
                     {
-                        // no frames for this one: it runs a similar effect of its own
+                        // no frames for this one: it runs the closest effect of its own
                         SetDeviceBrightness(b, dev, p.Brightness);
-                        b.SetHardwareEffect(dev.Index, fbEffect, p.KeyboardTempo, fbMode, fbColor, fbColor);
+                        (b as ISoftwareStandIn)?.RunStandIn(dev.Index, fx, p);
                         continue;
                     }
                     SetDeviceBrightness(b, dev, 255);
@@ -179,6 +284,13 @@ public sealed partial class LightingService : ObservableObject, IDisposable
                 var lights = group.ToList();
                 if (fx.Kind == EffectKind.Off) { ApplyColor(b, dev, lights, Rgb.Black); continue; }
                 SetDeviceBrightness(b, dev, p.Brightness);
+                // a static color on part of a keyboard (a user zone): only those lights
+                if (fx.KeyboardEffect == HardwareEffect.Static && dev.HasHardwareEffects && !lights.Any(l => l.IsWholeDevice)
+                    && lights.Count < lightCount.GetValueOrDefault(dev.Index))
+                {
+                    ApplyColors(b, dev, lights.Select(l => (l, p.Color1)).ToList());
+                    continue;
+                }
                 ApplyHardware(b, dev, lights, fx, p);
             }
         });
@@ -189,13 +301,13 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     /// Software effects stop with NightGlow, so the running one is saved and started again on the
     /// next launch. Hardware effects keep running in the controllers by themselves.
     /// </summary>
-    private void Remember(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points)
+    private void Remember(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points, IReadOnlyList<string>? targets)
     {
         _settings.LastMode = (int)LightingMode.Normal;
         _settings.LastEffect = fx.Kind != EffectKind.Software ? null : new SavedEffect
         {
             EffectId = fx.Id,
-            Regions = points.Select(pt => pt.Region).Distinct().Select(r => r.ToString()).ToList(),
+            Regions = targets?.ToList() ?? points.Select(pt => pt.Region).Distinct().Select(r => r.ToString()).ToList(),
             Color1 = p.Color1.ToHex(),
             Color2 = p.Color2.ToHex(),
             Speed = p.Speed,
@@ -213,8 +325,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     {
         var s = _settings.LastEffect;
         if (s is null || EffectCatalog.Find(s.EffectId) is not { Kind: EffectKind.Software } fx) return false;
-        var kinds = s.Regions.Where(r => Enum.TryParse<RegionKind>(r, out _)).Select(Enum.Parse<RegionKind>).ToList();
-        var points = Layout.PointsIn(kinds);
+        var points = PointsFor(s.Regions);
         if (points.Count == 0) return false;
         var p = new EffectParameters(
             Rgb.TryParse(s.Color1, out var c1) ? c1 : Rgb.White,
@@ -227,33 +338,9 @@ public sealed partial class LightingService : ObservableObject, IDisposable
             Duration = Math.Clamp(s.Duration, 1, 10),
         };
         var mode = (LightingMode)Math.Clamp(_settings.LastMode, 0, 2);
-        await ApplyEffectAsync(fx, p, points);
+        await ApplyEffectAsync(fx, p, points, s.Regions);
         if (mode != LightingMode.Normal) await SetModeAsync(mode);
         return true;
-    }
-
-    /// <summary>
-    /// Firmware effect that stands in for a software effect on devices that take no frames:
-    /// ripples and the laser keep their own kind; otherwise a palette with three or more clear
-    /// hues becomes a rainbow, and anything else breathes in its most common color.
-    /// </summary>
-    internal static (HardwareEffect Effect, ColorMode Mode, Rgb Color) FirmwareStandIn(EffectDefinition fx, EffectParameters p)
-    {
-        if (fx.Interactive) return (HardwareEffect.Bounce, ColorMode.Spectrum, p.Color1);
-        if (fx.Id == "sp-laser") return (HardwareEffect.Laser, ColorMode.Spectrum, p.Color1);
-        var colors = fx.ColorCount > 0
-            ? new[] { p.Color1, p.Color2 }
-            : Enumerable.Range(0, 12).Select(i => p.GetPalette(fx).Sample(i / 12.0)).ToArray();
-        // hue families: channels at least half as bright as the brightest one (dark colors left out)
-        var families = colors
-            .Where(c => Math.Max(c.R, Math.Max(c.G, c.B)) >= 48)
-            .GroupBy(c => { int m = Math.Max(c.R, Math.Max(c.G, c.B)); return (c.R * 2 >= m, c.G * 2 >= m, c.B * 2 >= m); })
-            .OrderByDescending(g => g.Count())
-            .ThenByDescending(g => g.Max(c => Math.Max(c.R, Math.Max(c.G, c.B))))
-            .ToList();
-        if (families.Count >= 3) return (HardwareEffect.SideWave, ColorMode.Spectrum, p.Color1);
-        var main = families.Count > 0 ? families[0].MaxBy(c => Math.Max(c.R, Math.Max(c.G, c.B))) : p.Color1;
-        return (HardwareEffect.Breathing, ColorMode.One, main);
     }
 
     private static void SetDeviceBrightness(ILightingBackend b, LightDevice dev, byte value)
@@ -319,6 +406,24 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         if (single.Count > 0) b.SetColors(dev.Index, single);
     }
 
+    /// <summary>
+    /// A static color per light, kept by the controllers after NightGlow exits. A keyboard
+    /// without a key map (one whole-device light) gets one hardware static color.
+    /// </summary>
+    private static void ApplyColors(ILightingBackend b, LightDevice dev, List<(LayoutPoint Pt, Rgb Color)> lights)
+    {
+        if (lights.Count == 0) return;
+        if (lights.FirstOrDefault(l => l.Pt.IsWholeDevice) is { Pt: not null } whole)
+        {
+            b.SetHardwareEffect(dev.Index, HardwareEffect.Static, 5, ColorMode.One, whole.Color, whole.Color);
+            return;
+        }
+        // per-key keyboards show per-key colors only with the firmware effect off
+        if (dev.Api == LightApi.V5 && dev.HasHardwareEffects)
+            b.SetHardwareEffect(dev.Index, HardwareEffect.Off, 5, ColorMode.One, Rgb.Black, Rgb.Black);
+        b.SetColors(dev.Index, lights.Select(l => (l.Pt.LightId, l.Color)).ToList());
+    }
+
     /// <summary>Morph steps in a hardware wave chain. More steps = smoother colors, longer HID writes.</summary>
     private const int WaveSteps = 12;
 
@@ -362,10 +467,12 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     public static (bool Ok, string Note) Supports(LightRegion region, EffectDefinition fx)
     {
         if (fx.Kind == EffectKind.Off) return (true, "");
+        if (fx.Id == EffectCatalog.ZoneColorsId) return (true, "分区配色作用于所有灯：每个分区亮自己的颜色");
         if (fx.Kind == EffectKind.Software)
         {
             var note = region.IsWholeDevice ? "整块同色（还没标定键位）" : "NightGlow 实时计算";
-            if (region.Points.Any(pt => !pt.Device.AcceptsFrames)) note += "；外接键盘改用相近的自带灯效";
+            if (region.Points.Any(pt => !pt.Device.AcceptsFrames))
+                note += "；外接键盘改用相近的自带灯效（设置里可以打开实时灯效）";
             return (true, note);
         }
         bool any = region.Points.Any(pt =>

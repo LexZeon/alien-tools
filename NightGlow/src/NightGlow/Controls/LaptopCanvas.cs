@@ -30,9 +30,35 @@ public sealed class LaptopCanvas : Grid
     private readonly List<LightVisual> _lights = new();
     private readonly List<Ellipse> _rippleRings = new();
     private HashSet<RegionKind> _selected = new();
+    private HashSet<string> _selectedLights = new();
+    private HashSet<string> _picked = new();
     private SpatialLayout _layout = SpatialLayout.Empty;
 
-    private sealed record LightVisual(LayoutPoint Point, SolidColorBrush Fill, SolidColorBrush? Glow, bool IsKey);
+    private sealed record LightVisual(LayoutPoint Point, Shape Shape, SolidColorBrush Fill, SolidColorBrush? Glow, bool IsKey)
+    {
+        public string Key { get; } = SpatialLayout.Key(Point.Device, Point.LightId);
+    }
+
+    /// <summary>How a box selection changes the picked lights.</summary>
+    public enum PickOp { Replace, Add, Remove, Toggle }
+
+    /// <summary>
+    /// Box selection: dragging draws a rectangle and reports the lights inside it (replace;
+    /// Ctrl or Shift adds, Alt removes); a click toggles the light under the pointer.
+    /// </summary>
+    public bool SelectMode { get; set; }
+
+    public event EventHandler<(IReadOnlyList<LayoutPoint> Points, PickOp Op)>? LightsPicked;
+
+    /// <summary>Colors every light, whatever regions are selected (for the zone colors effect).</summary>
+    public bool ShowAllLights { get; set; }
+
+    private readonly Rectangle _band = new()
+    {
+        Stroke = new SolidColorBrush(Accent), StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 4, 3 },
+        Fill = new SolidColorBrush(Color.FromArgb(0x30, 0x35, 0xD6, 0xE8)), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+    };
+    private Windows.Foundation.Point? _dragFrom;
 
     /// <summary>Raised when the user clicks a region (not in interactive mode).</summary>
     public event EventHandler<RegionKind>? RegionTapped;
@@ -70,6 +96,91 @@ public sealed class LaptopCanvas : Grid
         Children.Add(new Viewbox { Stretch = Stretch.Uniform, Child = _canvas });
         _canvas.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, DW, DH) }; // ripples stay inside
         _canvas.Tapped += Canvas_Tapped;
+        _canvas.PointerPressed += Canvas_PointerPressed;
+        _canvas.PointerMoved += Canvas_PointerMoved;
+        _canvas.PointerReleased += Canvas_PointerReleased;
+        _canvas.PointerCaptureLost += (_, _) => EndDrag();
+    }
+
+    // ---- box selection ----
+
+    private void Canvas_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!SelectMode) return;
+        _dragFrom = e.GetCurrentPoint(_canvas).Position;
+        _canvas.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void Canvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_dragFrom is not { } a) return;
+        var b = e.GetCurrentPoint(_canvas).Position;
+        Canvas.SetLeft(_band, Math.Min(a.X, b.X));
+        Canvas.SetTop(_band, Math.Min(a.Y, b.Y));
+        _band.Width = Math.Abs(b.X - a.X);
+        _band.Height = Math.Abs(b.Y - a.Y);
+        _band.Visibility = Visibility.Visible;
+    }
+
+    private void Canvas_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_dragFrom is not { } a) return;
+        var b = e.GetCurrentPoint(_canvas).Position;
+        var mods = e.KeyModifiers;
+        EndDrag();
+        _canvas.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+        if (Math.Abs(b.X - a.X) < 4 && Math.Abs(b.Y - a.Y) < 4)
+        {
+            // a click: the light under the pointer
+            if (LightAt(b.X, b.Y) is { } hit) LightsPicked?.Invoke(this, (new[] { hit }, PickOp.Toggle));
+            return;
+        }
+        double x0 = Math.Min(a.X, b.X) / DW, x1 = Math.Max(a.X, b.X) / DW, y0 = Math.Min(a.Y, b.Y) / DH, y1 = Math.Max(a.Y, b.Y) / DH;
+        var inside = _lights.Where(v => v.Point.X >= x0 && v.Point.X <= x1 && v.Point.Y >= y0 && v.Point.Y <= y1)
+            .Select(v => v.Point).DistinctBy(p => (p.Device.Index, p.LightId)).ToList();
+        var op = mods.HasFlag(Windows.System.VirtualKeyModifiers.Menu) ? PickOp.Remove
+            : mods.HasFlag(Windows.System.VirtualKeyModifiers.Control) || mods.HasFlag(Windows.System.VirtualKeyModifiers.Shift) ? PickOp.Add
+            : PickOp.Replace;
+        LightsPicked?.Invoke(this, (inside, op));
+    }
+
+    private void EndDrag()
+    {
+        _dragFrom = null;
+        _band.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>The light drawn at a canvas position (keys: inside the key; dots: within a few pixels).</summary>
+    private LayoutPoint? LightAt(double x, double y)
+    {
+        LightVisual? best = null;
+        double bestD = 18 * 18;
+        foreach (var v in _lights)
+        {
+            double cx = v.Point.X * DW, cy = v.Point.Y * DH;
+            if (v.IsKey)
+            {
+                if (Math.Abs(x - cx) <= v.Point.W * DW / 2 && Math.Abs(y - cy) <= v.Point.H * DH / 2) return v.Point;
+                continue;
+            }
+            double d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+            if (d < bestD) { bestD = d; best = v; }
+        }
+        return best?.Point;
+    }
+
+    /// <summary>Outlines the picked lights ("VID:PID/id").</summary>
+    public void SetPicked(IEnumerable<string> keys)
+    {
+        _picked = keys.ToHashSet();
+        foreach (var v in _lights)
+        {
+            bool on = _picked.Contains(v.Key);
+            v.Shape.Stroke = on ? new SolidColorBrush(Colors.White) : null;
+            v.Shape.StrokeThickness = on ? 2 : 0;
+        }
     }
 
     public SpatialLayout CurrentLayout => _layout;
@@ -96,12 +207,16 @@ public sealed class LaptopCanvas : Grid
             _rippleRings.Add(e);
             _canvas.Children.Add(e);
         }
+        _canvas.Children.Add(_band);
         ApplySelectionStyle();
+        SetPicked(_picked);
     }
 
-    public void SetSelected(IEnumerable<RegionKind> selected)
+    /// <summary>Selected regions, plus single lights selected through user zones ("VID:PID/id").</summary>
+    public void SetSelected(IEnumerable<RegionKind> selected, IEnumerable<string>? lights = null)
     {
         _selected = selected.ToHashSet();
+        _selectedLights = lights?.ToHashSet() ?? new HashSet<string>();
         ApplySelectionStyle();
     }
 
@@ -110,7 +225,7 @@ public sealed class LaptopCanvas : Grid
     {
         foreach (var v in _lights)
         {
-            var c = _selected.Contains(v.Point.Region) ? colorOf(v.Point) : null;
+            var c = ShowAllLights || _selected.Contains(v.Point.Region) || _selectedLights.Contains(v.Key) ? colorOf(v.Point) : null;
             if (c is { } rgb)
             {
                 var col = rgb.ToColor();
@@ -197,7 +312,7 @@ public sealed class LaptopCanvas : Grid
             {
                 var f = SpatialLayout.OtherFrame;
                 outline = Frame(f, 10, present);
-                label = AddText("其他", f.X - 0.06, f.Cy - 0.024, 18, Label);
+                label = AddText("其他", f.X - 0.055, f.Cy - 0.024, 18, Label);
                 if (present)
                     foreach (var pt in region!.Points) AddDot(pt, 14, 30);
                 if (!present) { outline.Visibility = Visibility.Collapsed; label.Visibility = Visibility.Collapsed; }
@@ -234,7 +349,7 @@ public sealed class LaptopCanvas : Grid
         Canvas.SetLeft(r, pt.X * DW - w / 2);
         Canvas.SetTop(r, pt.Y * DH - h / 2);
         _canvas.Children.Add(r);
-        _lights.Add(new LightVisual(pt, fill, null, true));
+        _lights.Add(new LightVisual(pt, r, fill, null, true));
     }
 
     private void AddDot(LayoutPoint pt, double size, double glowSize)
@@ -251,7 +366,7 @@ public sealed class LaptopCanvas : Grid
         Canvas.SetLeft(e, pt.X * DW - size / 2);
         Canvas.SetTop(e, pt.Y * DH - size / 2);
         _canvas.Children.Add(e);
-        _lights.Add(new LightVisual(pt, fill, glow, false));
+        _lights.Add(new LightVisual(pt, e, fill, glow, false));
     }
 
     private Shape Frame(NRect f, double radius, bool present, bool ellipse = false)
@@ -305,6 +420,7 @@ public sealed class LaptopCanvas : Grid
 
     private void Canvas_Tapped(object sender, TappedRoutedEventArgs e)
     {
+        if (SelectMode) return; // handled by the pointer events
         var p = e.GetPosition(_canvas);
         double x = p.X / DW, y = p.Y / DH;
         if (PickMode)

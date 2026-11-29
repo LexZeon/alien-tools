@@ -68,7 +68,8 @@ public sealed class SpatialLayout
     public static readonly NRect LogoFrame = new(0.46, 0.07, 0.08, 0.095);
     public static readonly NRect KeyboardFrame = new(0.065, 0.35, 0.87, 0.435);
     public static readonly NRect TouchpadFrame = new(0.40, 0.83, 0.20, 0.13);
-    public static readonly NRect OtherFrame = new(0.74, 0.86, 0.18, 0.08);
+    // wide enough to box-select the lights of external devices one by one (MSI GK30: 6 zones)
+    public static readonly NRect OtherFrame = new(0.66, 0.86, 0.29, 0.085);
 
     public static NRect FrameOf(RegionKind k) => k switch
     {
