@@ -44,7 +44,7 @@ public sealed partial class PerformancePage : Page, IRefreshable
         bool want = TurboSwitch.IsOn;
         bool ok = CpuTurbo.SetLimited(want) && CpuTurbo.IsLimited == want;
         TurboStatus.Text = !ok ? "修改电源计划失败，没有变化。"
-            : want ? "已限制 CPU 睿频（插电时）。玩完吃 CPU 的游戏前记得关掉。"
+            : want ? "已限制 CPU 睿频（插电时）。玩吃 CPU 的游戏前记得关掉。"
             : "已恢复 CPU 睿频。";
         if (!ok) SyncTurbo();
     }

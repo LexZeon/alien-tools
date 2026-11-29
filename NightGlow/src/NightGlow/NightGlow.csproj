@@ -21,6 +21,9 @@
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\NightGlow.ico</ApplicationIcon>
+    <!-- Unpackaged WinUI finds "<exe name>.pri" or "resources.pri". A renamed exe (such as the
+         versioned single-file release) only works with the generic name. -->
+    <ProjectPriFileName>resources.pri</ProjectPriFileName>
     <Version>0.1.1</Version>
     <Product>NightGlow</Product>
     <Description>Lighting, fan and power control for Alienware laptops (unofficial)</Description>
