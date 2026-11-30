@@ -75,7 +75,7 @@ Also included: ✨ starfield, and the keyboard's built-in effects (static, breat
 
 ### 🚀 Download and run
 
-1. From [Releases](../../releases), download either the single-file `NightGlow-v0.1.2-preview.exe` (just run it; the first start unpacks itself) or `NightGlow-v0.1.2-preview.zip`, and check its SHA256 against the release notes.
+1. From [Releases](../../releases), download either the single-file `NightGlow-v0.1.3-preview.exe` (just run it; the first start unpacks itself) or `NightGlow-v0.1.3-preview.zip`, and check its SHA256 against the release notes.
 2. For the zip: extract it to a short path, such as `C:\NightGlow`, then run `NightGlow.exe`.
 3. Lighting works without administrator rights. Performance presets ask for them. The exe is not code-signed, so SmartScreen may ask you to confirm (More info → Run anyway).
 
@@ -98,7 +98,7 @@ Build from source: run `build.ps1` in this folder (needs Visual Studio Build Too
 | Alienware x16 R2: per-key keyboard (0D62:2ABE), lights controller (187C:0551: rear ring, logo, touchpad) | ✅ Verified on real lights |
 | Alienware 610M mouse | 🔍 Detected; lighting not yet verified |
 | MSI Vigor GK30 keyboard (0DB0:0B30) | ✅ Verified: zone order, rainbow, brightness, off. The speed steps are not yet confirmed |
-| Performance presets (WMI) | ⏳ Not yet verified |
+| Performance presets (WMI) | ✅ Switching verified on the x16 R2 |
 | Other Alienware models | ❔ Untested; reports welcome |
 
 <a id="credits"></a>
@@ -165,7 +165,7 @@ NightGlow 是给 Alienware 笔记本用的灯光软件，基于开源的 [alien-
 
 ### 🚀 下载和运行
 
-1. 从 [Releases](../../releases) 下载单文件 `NightGlow-v0.1.2-preview.exe`（直接运行，第一次启动会先自解压），或者 `NightGlow-v0.1.2-preview.zip`，并对照发布说明核对 SHA256。
+1. 从 [Releases](../../releases) 下载单文件 `NightGlow-v0.1.3-preview.exe`（直接运行，第一次启动会先自解压），或者 `NightGlow-v0.1.3-preview.zip`，并对照发布说明核对 SHA256。
 2. 如果下的是 zip：解压到短路径（比如 `C:\NightGlow`），再运行 `NightGlow.exe`。
 3. 灯光功能不需要管理员权限；切换性能预设时会请求。exe 没有代码签名，SmartScreen 可能会要你确认（更多信息 → 仍要运行）。
 
@@ -186,7 +186,7 @@ AWCC 可以和 NightGlow 同时运行，但它可能把你的灯光改回去。N
 | Alienware x16 R2：单键 RGB 键盘（0D62:2ABE）、灯光控制器（187C:0551：背部灯环、Logo、触控板） | ✅ 已在真灯上验证 |
 | Alienware 610M 鼠标 | 🔍 能识别，灯光尚未验证 |
 | MSI Vigor GK30 键盘（0DB0:0B30） | ✅ 已验证：分区顺序、彩虹、亮度、关灯。速度档位还没确认 |
-| 性能预设（WMI） | ⏳ 尚未验证 |
+| 性能预设（WMI） | ✅ 已在 x16 R2 上验证切换 |
 | 其他 Alienware 型号 | ❔ 未测试，欢迎反馈 |
 
 ### 🙏 致谢
