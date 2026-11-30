@@ -204,16 +204,28 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Dims or turns off every light without touching the running effect. Each device's normal
-    /// brightness is kept, so switching back to <see cref="LightingMode.Normal"/> restores it.
+    /// Dims every area's effect or turns every light off. The areas keep their effects, so
+    /// <see cref="LightingMode.Normal"/> brings them back. Off writes black to the lights: a
+    /// controller's brightness command does not reach all of them (API v4: only the lights
+    /// registered in the alien-tools store; API v6/v7: none until a color is written).
     /// The power button light is left alone.
     /// </summary>
     public async Task SetModeAsync(LightingMode mode)
     {
         Mode = mode;
         if (_settings.LastMode != (int)mode) { _settings.LastMode = (int)mode; _settings.Save(); }
-        var devices = Devices.ToList();
-        await Run(b =>
+        await SendUnplacedBrightnessAsync();
+        await ReconcileAsync(Devices.Select(d => d.Index).ToHashSet());
+    }
+
+    /// <summary>Devices without a light on the canvas run no effect: only their brightness follows the mode.</summary>
+    private Task SendUnplacedBrightnessAsync()
+    {
+        var placed = Layout.Points.Select(pt => pt.Device.Index).ToHashSet();
+        var devices = Devices.Where(d => !placed.Contains(d.Index)).ToList();
+        if (devices.Count == 0) return Task.CompletedTask;
+        var mode = Mode;
+        return Run(b =>
         {
             foreach (var dev in devices)
             {
@@ -274,7 +286,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     /// <summary>Morph steps in a hardware wave chain. More steps = smoother colors, longer HID writes.</summary>
     private const int WaveSteps = 12;
 
-    private static void ApplyHardware(ILightingBackend b, LightDevice dev, List<LayoutPoint> lights, EffectDefinition fx, EffectParameters p)
+    private static void ApplyHardware(ILightingBackend b, LightDevice dev, List<LayoutPoint> lights, EffectDefinition fx, EffectParameters p, double scale)
     {
         if (dev.HasHardwareEffects && fx.KeyboardEffect is { } ke)
         {
@@ -282,18 +294,26 @@ public sealed partial class LightingService : ObservableObject, IDisposable
             b.SetHardwareEffect(dev.Index, ke, p.KeyboardTempo, fx.KeyboardColorMode, p.Color1, p.Color2);
             return;
         }
-        QueueZoneActions(b, dev, lights, fx, p);
+        QueueZoneActions(b, dev, lights, fx, p, scale);
         b.Update(dev.Index);
     }
 
-    /// <summary>Per-light actions, sent by the next Update.</summary>
-    private static void QueueZoneActions(ILightingBackend b, LightDevice dev, List<LayoutPoint> lights, EffectDefinition fx, EffectParameters p)
+    /// <summary>
+    /// How a device shows a brightness: its own level, or (API v4, whose brightness command only
+    /// reaches the lights registered in the alien-tools store) full level and scaled colors.
+    /// </summary>
+    private static (byte Level, double Scale) BrightnessOf(LightDevice dev, byte wanted) =>
+        dev.Api == LightApi.V4 ? ((byte)255, wanted / 255.0) : (wanted, 1.0);
+
+    /// <summary>Per-light actions, sent by the next Update. Their colors are multiplied by <paramref name="scale"/>.</summary>
+    private static void QueueZoneActions(ILightingBackend b, LightDevice dev, List<LayoutPoint> lights, EffectDefinition fx, EffectParameters p, double scale)
     {
         if (fx.ZoneAction is not { } za) return; // effect not available on this device
         var zones = lights.Where(l => !l.IsWholeDevice).ToList();
         if (zones.Count == 0) return;
 
         var pal = p.GetPalette(fx);
+        var (c1, c2) = (p.Color1.Scale(scale), p.Color2.Scale(scale));
         foreach (var pt in zones)
         {
             LightAction[] actions;
@@ -303,14 +323,14 @@ public sealed partial class LightingService : ObservableObject, IDisposable
                 // the controller then shows a wave that keeps running without NightGlow
                 double offset = SpatialEffects.Project(pt, p.Direction);
                 actions = Enumerable.Range(0, WaveSteps)
-                    .Select(j => new LightAction(LightActionType.Morph, p.ZoneTime, p.ZoneTempo, pal.Sample((double)j / WaveSteps - offset)))
+                    .Select(j => new LightAction(LightActionType.Morph, p.ZoneTime, p.ZoneTempo, pal.Sample((double)j / WaveSteps - offset).Scale(scale)))
                     .ToArray();
             }
             else actions = za switch
             {
-                LightActionType.Color => new[] { new LightAction(za, 0, 0, p.Color1) },
-                LightActionType.Morph => new[] { new LightAction(za, p.ZoneTime, p.ZoneTempo, p.Color1), new LightAction(za, p.ZoneTime, p.ZoneTempo, p.Color2) },
-                _ => new[] { new LightAction(za, p.ZoneTime, p.ZoneTempo, p.Color1) },
+                LightActionType.Color => new[] { new LightAction(za, 0, 0, c1) },
+                LightActionType.Morph => new[] { new LightAction(za, p.ZoneTime, p.ZoneTempo, c1), new LightAction(za, p.ZoneTime, p.ZoneTempo, c2) },
+                _ => new[] { new LightAction(za, p.ZoneTime, p.ZoneTempo, c1) },
             };
             b.SetAction(dev.Index, pt.LightId, actions);
         }

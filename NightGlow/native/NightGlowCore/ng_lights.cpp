@@ -175,7 +175,8 @@ NG_API int32_t ng_lights_set_brightness(int32_t device, uint8_t brightness, uint
     Afx_device* d = ActiveDeviceAt(device);
     if (!d) return NG_E_RANGE;
     d->brightness = brightness;
-    return g_map->SetDeviceBrightness(d, brightness, include_power != 0) ? NG_OK : NG_E_FAIL;
+    // not Mappings::SetDeviceBrightness: it multiplies by d->brightness once more, so 50% came out as 25%
+    return d->dev->SetBrightness(brightness, 255, &d->lights, include_power != 0) ? NG_OK : NG_E_FAIL;
 }
 
 NG_API int32_t ng_lights_update(int32_t device) {

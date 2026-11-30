@@ -94,10 +94,9 @@ public sealed partial class LightingService
         SaveAreas();
         if (Mode != LightingMode.Normal)
         {
-            // dimmed or off: every device gets its normal brightness back
+            // dimmed or off: the areas that were not changed come back too
             Mode = LightingMode.Normal;
-            var devices = Devices.ToList();
-            await Run(b => { foreach (var d in devices) b.SetBrightness(d.Index, d.Brightness, false); });
+            await SendUnplacedBrightnessAsync();
         }
         await ReconcileAsync(resend);
         AreasChanged?.Invoke(this, EventArgs.Empty);
@@ -116,7 +115,7 @@ public sealed partial class LightingService
         int version = ++_version;
         _effectAt = null;
         UpdateActiveName();
-        var plans = BuildPlans();
+        var plans = BuildPlans(Mode);
         foreach (var gone in _applied.Keys.Except(plans.Select(p => p.Dev.Index)).ToList()) _applied.Remove(gone);
 
         var work = new List<Action<ILightingBackend>>();
@@ -138,7 +137,18 @@ public sealed partial class LightingService
         if (restart && slots.Count > 0) _engine.Start(slots);
     }
 
-    private List<Plan> BuildPlans()
+    private static readonly AreaEffect AllOff = new(EffectCatalog.Find("off")!, new EffectParameters(Rgb.Black, Rgb.Black, 5, 0), 0);
+
+    /// <summary>An area's effect as the lighting mode shows it.</summary>
+    private static AreaEffect? InMode(AreaEffect? a, LightingMode mode) => mode switch
+    {
+        LightingMode.Off => AllOff,
+        LightingMode.Dim when a is { Fx.Kind: not EffectKind.Off, P.Brightness: > 8 } =>
+            new AreaEffect(a.Fx, a.P with { Brightness = (byte)Math.Max(8, a.P.Brightness * DimPercent / 100) }, a.Seq),
+        _ => a,
+    };
+
+    private List<Plan> BuildPlans(LightingMode mode)
     {
         var plans = new List<Plan>();
         foreach (var group in Layout.Points.GroupBy(pt => pt.Device.Index))
@@ -146,7 +156,7 @@ public sealed partial class LightingService
             var all = group.ToList();
             var lights = new List<(LayoutPoint Pt, AreaEffect A)>();
             foreach (var pt in all)
-                if (EffectAt(pt) is { } a) lights.Add((pt, a));
+                if (InMode(EffectAt(pt), mode) is { } a) lights.Add((pt, a));
             if (lights.Count > 0) plans.Add(PlanFor(all[0].Device, all, lights));
         }
         return plans;
@@ -180,7 +190,7 @@ public sealed partial class LightingService
         // firmware effects cover the whole keyboard; per-light controllers share one brightness
         bool mixedBrightness = lights.Where(l => l.A.Fx.Kind != EffectKind.Off).Select(l => l.A.P.Brightness).Distinct().Count() > 1;
         bool software = dev.AcceptsFrames && (anySoftware
-            || (!allStatic && (dev.HasHardwareEffects ? kinds > 1 || partial : kinds > 1 && mixedBrightness)));
+            || (!allStatic && (dev.HasHardwareEffects ? kinds > 1 || partial : kinds > 1 && mixedBrightness && dev.Api != LightApi.V4)));
         if (software)
             return new Plan(dev, true, "software", b =>
             {
@@ -194,10 +204,11 @@ public sealed partial class LightingService
         if (allStatic && (kinds > 1 || lights[0].A.Fx.Id == EffectCatalog.ZoneColorsId || (partial && dev.HasHardwareEffects)))
         {
             byte bright = lights.Where(l => l.A.Fx.Kind != EffectKind.Off).Select(l => l.A.P.Brightness).DefaultIfEmpty((byte)255).Max();
-            var colors = lights.Select(l => (l.Pt, Color: StaticColor(l.Pt, l.A).Scale(bright == 0 ? 0 : (double)l.A.P.Brightness / bright))).ToList();
+            var (level, scale) = BrightnessOf(dev, bright);
+            var colors = lights.Select(l => (l.Pt, Color: StaticColor(l.Pt, l.A).Scale(bright == 0 ? 0 : scale * l.A.P.Brightness / bright))).ToList();
             return new Plan(dev, false, signature, b =>
             {
-                SetDeviceBrightness(b, dev, bright);
+                SetDeviceBrightness(b, dev, level);
                 ApplyColors(b, dev, colors);
             }, new());
         }
@@ -212,17 +223,19 @@ public sealed partial class LightingService
         {
             var (a, pts) = groups[0];
             if (a.Fx.Kind == EffectKind.Off) { ApplyColor(b, dev, pts, Rgb.Black); return; }
-            SetDeviceBrightness(b, dev, a.P.Brightness);
-            ApplyHardware(b, dev, pts, a.Fx, a.P.For(a.Fx));
+            var (level, scale) = BrightnessOf(dev, a.P.Brightness);
+            SetDeviceBrightness(b, dev, level);
+            ApplyHardware(b, dev, pts, a.Fx, a.P.For(a.Fx), scale);
             return;
         }
-        if (groups.FirstOrDefault(g => g.A.Fx.Kind != EffectKind.Off).A is { } lit) SetDeviceBrightness(b, dev, lit.P.Brightness);
+        if (groups.FirstOrDefault(g => g.A.Fx.Kind != EffectKind.Off).A is { } lit) SetDeviceBrightness(b, dev, BrightnessOf(dev, lit.P.Brightness).Level);
         foreach (var (a, pts) in groups)
         {
+            double scale = BrightnessOf(dev, a.P.Brightness).Scale;
             if (a.IsStatic)
-                foreach (var pt in pts) b.SetAction(dev.Index, pt.LightId, new[] { new LightAction(LightActionType.Color, 0, 0, StaticColor(pt, a)) });
+                foreach (var pt in pts) b.SetAction(dev.Index, pt.LightId, new[] { new LightAction(LightActionType.Color, 0, 0, StaticColor(pt, a).Scale(scale)) });
             else
-                QueueZoneActions(b, dev, pts, a.Fx, a.P.For(a.Fx));
+                QueueZoneActions(b, dev, pts, a.Fx, a.P.For(a.Fx), scale);
         }
         b.Update(dev.Index);
     }
@@ -262,7 +275,7 @@ public sealed partial class LightingService
     public void StopSoftwareEffect()
     {
         _engine.Stop();
-        var soft = BuildPlans().Where(p => p.Software).Select(p => p.Dev.Index).ToHashSet();
+        var soft = BuildPlans(LightingMode.Normal).Where(p => p.Software).Select(p => p.Dev.Index).ToHashSet();
         if (soft.Count > 0)
         {
             foreach (var target in _areas.Keys.ToList())
@@ -318,22 +331,23 @@ public sealed partial class LightingService
     }
 
     /// <summary>
-    /// Starts the effects that were running when NightGlow last exited. If none of them is
-    /// computed by NightGlow, the controllers still show them and nothing is sent.
+    /// Starts the effects that were running when NightGlow last exited, in the same lighting mode.
+    /// If none of them is computed by NightGlow, the controllers still show them and nothing is
+    /// sent. Off is always sent: controllers may light up again on a cold start.
     /// </summary>
     public async Task<bool> RestoreAsync()
     {
         _effectAt = null;
-        var plans = BuildPlans();
-        var mode = (LightingMode)Math.Clamp(_settings.LastMode, 0, 2);
-        if (!plans.Any(p => p.Software))
+        Mode = (LightingMode)Math.Clamp(_settings.LastMode, 0, 2);
+        var plans = BuildPlans(Mode);
+        if (Mode != LightingMode.Off && !plans.Any(p => p.Software))
         {
             foreach (var p in plans) _applied[p.Dev.Index] = p.Signature;
             UpdateActiveName();
             return false;
         }
+        await SendUnplacedBrightnessAsync();
         await ReconcileAsync();
-        if (mode != LightingMode.Normal) await SetModeAsync(mode);
         return true;
     }
 }
