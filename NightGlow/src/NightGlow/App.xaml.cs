@@ -96,7 +96,7 @@ public partial class App : Application
             Thermal.Start();
             await Lighting.RefreshAsync();
             // software effects are computed by NightGlow: start the one that ran last time again
-            await Lighting.RestoreLastEffectAsync();
+            await Lighting.RestoreAsync();
             Window.OnServicesReady();
         }
         catch (Exception ex)

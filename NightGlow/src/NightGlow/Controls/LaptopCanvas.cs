@@ -175,11 +175,17 @@ public sealed class LaptopCanvas : Grid
     public void SetPicked(IEnumerable<string> keys)
     {
         _picked = keys.ToHashSet();
+        OutlineLights();
+    }
+
+    /// <summary>White: picked with box selection. Accent: in a selected user zone.</summary>
+    private void OutlineLights()
+    {
         foreach (var v in _lights)
         {
-            bool on = _picked.Contains(v.Key);
-            v.Shape.Stroke = on ? new SolidColorBrush(Colors.White) : null;
-            v.Shape.StrokeThickness = on ? 2 : 0;
+            bool picked = _picked.Contains(v.Key), zone = _selectedLights.Contains(v.Key);
+            v.Shape.Stroke = picked ? new SolidColorBrush(Colors.White) : zone ? new SolidColorBrush(Accent) : null;
+            v.Shape.StrokeThickness = picked ? 2 : zone ? 1.5 : 0;
         }
     }
 
@@ -218,6 +224,7 @@ public sealed class LaptopCanvas : Grid
         _selected = selected.ToHashSet();
         _selectedLights = lights?.ToHashSet() ?? new HashSet<string>();
         ApplySelectionStyle();
+        OutlineLights();
     }
 
     /// <summary>Updates every light. <paramref name="colorOf"/> returns null for lights the effect does not reach.</summary>

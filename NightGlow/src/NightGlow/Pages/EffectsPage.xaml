@@ -21,7 +21,7 @@
 
         <StackPanel Grid.ColumnSpan="2" Spacing="4">
             <TextBlock Text="灯效" Style="{StaticResource NgPageTitle}" />
-            <TextBlock Text="选区域、点灯效，灯光马上跟着变。硬件灯效关掉 NightGlow 也会保持；软件和互动灯效需要 NightGlow 在后台运行。" Style="{StaticResource NgMuted}" TextWrapping="Wrap" />
+            <TextBlock Text="先选区域，再点灯效：只改选中的区域，其他区域继续跑自己的灯效。硬件灯效关掉 NightGlow 也会保持；软件和互动灯效需要 NightGlow 在后台运行。" Style="{StaticResource NgMuted}" TextWrapping="Wrap" />
         </StackPanel>
 
         <!-- live canvas: click regions to select them, or click anywhere to drop a ripple -->
@@ -46,7 +46,7 @@
             <Grid>
                 <ctl:LaptopCanvas x:Name="LaptopView" Height="270" />
                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="8,3" CornerRadius="6" Background="#AA000000" IsHitTestVisible="False">
-                    <TextBlock x:Name="CanvasHint" FontSize="12" Foreground="#CCFFFFFF" Text="点击区域选中或取消" />
+                    <TextBlock x:Name="CanvasHint" FontSize="12" Foreground="#CCFFFFFF" Text="点击选中一个区域 · Ctrl 点击多选" />
                 </Border>
                 <Border x:Name="DemoCaptionBox" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="16,8" CornerRadius="10"
                         Background="#D9000000" IsHitTestVisible="False" Visibility="Collapsed">
@@ -60,7 +60,7 @@
         </Border>
 
         <GridView x:Name="EffectGrid" Grid.Row="2" SelectionMode="Single" SelectionChanged="EffectGrid_SelectionChanged"
-                  IsItemClickEnabled="False" Padding="0,0,0,16">
+                  IsItemClickEnabled="True" ItemClick="EffectGrid_ItemClick" Padding="0,0,0,16">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="fx:EffectDefinition">
                     <Grid Width="160" Height="112" CornerRadius="12" Background="{ThemeResource NgCardBrush}"
@@ -104,20 +104,23 @@
                         <ItemsControl x:Name="RegionList">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
-                                    <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="134" ItemHeight="44" />
+                                    <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="134" ItemHeight="56" />
                                 </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="local:RegionChip">
                                     <ToggleButton IsChecked="{x:Bind IsChecked, Mode=TwoWay}" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}"
-                                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,6,6"
+                                                  AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,6,6"
                                                   ToolTipService.ToolTip="{x:Bind Note, Mode=OneWay}">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Grid Width="14">
                                                 <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Visibility="{x:Bind IsRegion}" />
                                                 <Ellipse Width="12" Height="12" Fill="{x:Bind Swatch, Mode=OneWay}" Visibility="{x:Bind IsZone}" />
                                             </Grid>
-                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" MaxWidth="92" />
+                                            <StackPanel>
+                                                <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" MaxWidth="92" />
+                                                <TextBlock Text="{x:Bind EffectName, Mode=OneWay}" FontSize="11" Opacity="0.75" TextTrimming="CharacterEllipsis" MaxWidth="92" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </ToggleButton>
                                 </DataTemplate>
@@ -200,7 +203,7 @@
                 <StackPanel Spacing="8">
                     <TextBlock Text="我的分区" Style="{StaticResource NgSectionTitle}" Margin="0" />
                     <TextBlock x:Name="ZonesHint" Style="{StaticResource NgMuted}" FontSize="12" TextWrapping="Wrap"
-                               Text="点预览图下面的「框选灯光」，拖动框住任意灯光（键盘按键、灯环、Logo、触控板、外接设备），再点「用选中的灯新建分区」。每个分区有自己的颜色，选「分区配色」灯效时一起亮；分区也会出现在上面的区域里，可以单独套用任何灯效。" />
+                               Text="点预览图下面的「框选灯光」，拖动框住任意灯光（键盘按键、灯环、Logo、触控板、外接设备），再点「用选中的灯新建分区」。新分区先亮自己的颜色（「分区配色」）；在上面的区域里只选中它，再点别的灯效，就只有它换，其他灯不变。分区优先于它所在的区域。" />
                     <ItemsControl x:Name="ZoneList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="local:UserZoneRow">
@@ -223,6 +226,7 @@
                                                 <MenuFlyoutItem Text="在预览图上选中这些灯" Tag="{x:Bind}" Click="ZonePick_Click" />
                                                 <MenuFlyoutItem Text="换成当前选中的灯" Tag="{x:Bind}" Click="ZoneReplace_Click" />
                                                 <MenuFlyoutItem Text="加入当前选中的灯" Tag="{x:Bind}" Click="ZoneAdd_Click" />
+                                                <MenuFlyoutItem Text="跟随所在区域（取消自己的灯效）" Tag="{x:Bind}" Click="ZoneFollow_Click" />
                                                 <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="删除分区" Tag="{x:Bind}" Click="ZoneDelete_Click" />
                                             </MenuFlyout>

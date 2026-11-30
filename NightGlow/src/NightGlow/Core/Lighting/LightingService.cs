@@ -71,6 +71,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         }
         if (gk30) CoreStatus += " · MSI GK30 键盘";
         _engine = new EffectEngine(this);
+        LoadAreas();
     }
 
     private readonly MsiGk30Backend _gk30 = new();
@@ -94,6 +95,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
                 if (_settings.ZoneNames.TryGetValue(SpatialLayout.Key(d, z.Id), out var name)) z.Name = name;
             Devices.Add(d);
         }
+        ForgetSent();
         RebuildLayout();
     }
 
@@ -106,6 +108,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     /// <summary>Call after zone names, region assignments or the key map changed.</summary>
     public void RebuildLayout()
     {
+        _effectAt = null;
         Layout = SpatialLayout.Build(Devices, _settings, IsSimulated, IsSimulated ? "" : SystemInfo.MachineModel);
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -131,6 +134,8 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     {
         _settings.CustomZones.Remove(zone);
         _settings.SelectedRegions.Remove(ZonePrefix + zone.Id);
+        _areas.Remove(ZonePrefix + zone.Id);
+        _settings.AreaEffects.Remove(ZonePrefix + zone.Id);
         ZonesEdited();
     }
 
@@ -138,6 +143,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     public void ZonesEdited()
     {
         _zoneColors = null;
+        _effectAt = null;
         _settings.Save();
         ZonesChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -191,134 +197,6 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         await Run(b => b.SetBrightness(dev.Index, brightness, false));
     }
 
-    /// <summary>Applies an effect to whole devices (used by the quick actions on the home page).</summary>
-    public Task ApplyEffectAsync(EffectDefinition fx, EffectParameters p, IReadOnlyList<LightDevice> devices)
-    {
-        var set = devices.Select(d => d.Index).ToHashSet();
-        return ApplyEffectAsync(fx, p, Layout.Points.Where(pt => set.Contains(pt.Device.Index)).ToList());
-    }
-
-    /// <summary>
-    /// Applies an effect to the given lights (usually the points of the selected regions).
-    /// Applying also returns the lighting mode to normal. Brightness: hardware effects set the
-    /// device brightness to <see cref="EffectParameters.Brightness"/>; software effects already
-    /// scale their colors by it, so the device itself is set to full brightness.
-    /// </summary>
-    /// <param name="targets">The selection the points came from (region names, "zone:id"), saved for the next launch.</param>
-    public async Task ApplyEffectAsync(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points, IReadOnlyList<string>? targets = null)
-    {
-        _engine.Stop();
-        Remember(fx, p, points, targets);
-        p = p.For(fx);
-        Mode = LightingMode.Normal;
-        if (fx.Id == EffectCatalog.ZoneColorsId)
-        {
-            // every light: its zone's color, or off
-            var lights = Layout.Points.Select(pt => (Pt: pt, Color: ZoneColor(pt) ?? Rgb.Black)).ToList();
-            await Run(b =>
-            {
-                foreach (var group in lights.GroupBy(l => l.Pt.Device.Index))
-                {
-                    var dev = group.First().Pt.Device;
-                    SetDeviceBrightness(b, dev, p.Brightness);
-                    ApplyColors(b, dev, group.ToList());
-                }
-            });
-            ActiveEffectName = fx.Name;
-            return;
-        }
-        var devices = points.Select(pt => pt.Device).DistinctBy(d => d.Index).ToList();
-        var lightCount = Layout.Points.GroupBy(pt => pt.Device.Index).ToDictionary(g => g.Key, g => g.Count());
-        if (fx.Kind == EffectKind.Software)
-        {
-            await Run(b =>
-            {
-                foreach (var dev in devices)
-                {
-                    if (!dev.AcceptsFrames)
-                    {
-                        // no frames for this one: it runs the closest effect of its own
-                        SetDeviceBrightness(b, dev, p.Brightness);
-                        (b as ISoftwareStandIn)?.RunStandIn(dev.Index, fx, p);
-                        continue;
-                    }
-                    SetDeviceBrightness(b, dev, 255);
-                    // per-key keyboards: leave the firmware effect, so per-key colors show
-                    if (UsesPerKey(dev, points)) b.SetHardwareEffect(dev.Index, HardwareEffect.Off, 5, ColorMode.One, Rgb.Black, Rgb.Black);
-                }
-            });
-            var framed = points.Where(pt => pt.Device.AcceptsFrames).ToList();
-            if (framed.Count > 0) _engine.Start(fx, p, framed);
-            ActiveEffectName = fx.Name;
-            return;
-        }
-        await Run(b =>
-        {
-            foreach (var group in points.GroupBy(pt => pt.Device.Index))
-            {
-                var dev = group.First().Device;
-                var lights = group.ToList();
-                if (fx.Kind == EffectKind.Off) { ApplyColor(b, dev, lights, Rgb.Black); continue; }
-                SetDeviceBrightness(b, dev, p.Brightness);
-                // a static color on part of a keyboard (a user zone): only those lights
-                if (fx.KeyboardEffect == HardwareEffect.Static && dev.HasHardwareEffects && !lights.Any(l => l.IsWholeDevice)
-                    && lights.Count < lightCount.GetValueOrDefault(dev.Index))
-                {
-                    ApplyColors(b, dev, lights.Select(l => (l, p.Color1)).ToList());
-                    continue;
-                }
-                ApplyHardware(b, dev, lights, fx, p);
-            }
-        });
-        ActiveEffectName = fx.Name;
-    }
-
-    /// <summary>
-    /// Software effects stop with NightGlow, so the running one is saved and started again on the
-    /// next launch. Hardware effects keep running in the controllers by themselves.
-    /// </summary>
-    private void Remember(EffectDefinition fx, EffectParameters p, IReadOnlyList<LayoutPoint> points, IReadOnlyList<string>? targets)
-    {
-        _settings.LastMode = (int)LightingMode.Normal;
-        _settings.LastEffect = fx.Kind != EffectKind.Software ? null : new SavedEffect
-        {
-            EffectId = fx.Id,
-            Regions = targets?.ToList() ?? points.Select(pt => pt.Region).Distinct().Select(r => r.ToString()).ToList(),
-            Color1 = p.Color1.ToHex(),
-            Color2 = p.Color2.ToHex(),
-            Speed = p.Speed,
-            Brightness = p.Brightness,
-            Direction = p.Direction.ToString(),
-            Palette = p.PaletteId,
-            AutoRain = p.AutoRain,
-            Duration = p.Duration,
-        };
-        _settings.Save();
-    }
-
-    /// <summary>Starts the software effect that was running when NightGlow last exited.</summary>
-    public async Task<bool> RestoreLastEffectAsync()
-    {
-        var s = _settings.LastEffect;
-        if (s is null || EffectCatalog.Find(s.EffectId) is not { Kind: EffectKind.Software } fx) return false;
-        var points = PointsFor(s.Regions);
-        if (points.Count == 0) return false;
-        var p = new EffectParameters(
-            Rgb.TryParse(s.Color1, out var c1) ? c1 : Rgb.White,
-            Rgb.TryParse(s.Color2, out var c2) ? c2 : Rgb.White,
-            Math.Clamp(s.Speed, 1, 10), (byte)Math.Clamp(s.Brightness, 0, 255))
-        {
-            Direction = Enum.TryParse<WaveDirection>(s.Direction, out var d) ? d : WaveDirection.LeftToRight,
-            PaletteId = s.Palette,
-            AutoRain = s.AutoRain,
-            Duration = Math.Clamp(s.Duration, 1, 10),
-        };
-        var mode = (LightingMode)Math.Clamp(_settings.LastMode, 0, 2);
-        await ApplyEffectAsync(fx, p, points, s.Regions);
-        if (mode != LightingMode.Normal) await SetModeAsync(mode);
-        return true;
-    }
-
     private static void SetDeviceBrightness(ILightingBackend b, LightDevice dev, byte value)
     {
         dev.Brightness = value;
@@ -348,13 +226,6 @@ public sealed partial class LightingService : ObservableObject, IDisposable
                 b.SetBrightness(dev.Index, level, false);
             }
         });
-    }
-
-    /// <summary>Stops the software effect (lights keep the last frame) and forgets it for the next launch.</summary>
-    public void StopSoftwareEffect()
-    {
-        _engine.Stop();
-        if (_settings.LastEffect is not null) { _settings.LastEffect = null; _settings.Save(); }
     }
 
     /// <summary>Static color on every zone; keyboards without named zones use their hardware static effect.</summary>
@@ -411,6 +282,13 @@ public sealed partial class LightingService : ObservableObject, IDisposable
             b.SetHardwareEffect(dev.Index, ke, p.KeyboardTempo, fx.KeyboardColorMode, p.Color1, p.Color2);
             return;
         }
+        QueueZoneActions(b, dev, lights, fx, p);
+        b.Update(dev.Index);
+    }
+
+    /// <summary>Per-light actions, sent by the next Update.</summary>
+    private static void QueueZoneActions(ILightingBackend b, LightDevice dev, List<LayoutPoint> lights, EffectDefinition fx, EffectParameters p)
+    {
         if (fx.ZoneAction is not { } za) return; // effect not available on this device
         var zones = lights.Where(l => !l.IsWholeDevice).ToList();
         if (zones.Count == 0) return;
@@ -436,14 +314,13 @@ public sealed partial class LightingService : ObservableObject, IDisposable
             };
             b.SetAction(dev.Index, pt.LightId, actions);
         }
-        b.Update(dev.Index);
     }
 
     /// <summary>Whether an effect can show on a region at all, and how (for the UI).</summary>
     public static (bool Ok, string Note) Supports(LightRegion region, EffectDefinition fx)
     {
         if (fx.Kind == EffectKind.Off) return (true, "");
-        if (fx.Id == EffectCatalog.ZoneColorsId) return (true, "分区配色作用于所有灯：每个分区亮自己的颜色");
+        if (fx.Id == EffectCatalog.ZoneColorsId) return (true, "每个分区亮自己的颜色，不在分区里的灯熄灭");
         if (fx.Kind == EffectKind.Software)
         {
             var note = region.IsWholeDevice ? "整块同色（还没标定键位）" : "NightGlow 实时计算";
@@ -476,22 +353,30 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     }
 
     /// <summary>Lights a single light id (others unchanged) so the user can find out which physical light it is.</summary>
-    public Task ProbeLightAsync(LightDevice dev, ushort id, Rgb color) => Run(b =>
+    public Task ProbeLightAsync(LightDevice dev, ushort id, Rgb color)
     {
         _engine.Stop();
-        b.SetColor(dev.Index, id, color);
-        b.Update(dev.Index);
-    });
+        ForgetSent();
+        return Run(b =>
+        {
+            b.SetColor(dev.Index, id, color);
+            b.Update(dev.Index);
+        });
+    }
 
     /// <summary>Turns the whole device dark, then lights one id: used by key calibration.</summary>
-    public Task ProbeOnlyAsync(LightDevice dev, ushort id, Rgb color) => Run(b =>
+    public Task ProbeOnlyAsync(LightDevice dev, ushort id, Rgb color)
     {
         _engine.Stop();
-        if (dev.HasHardwareEffects)
-            b.SetHardwareEffect(dev.Index, HardwareEffect.Static, 5, ColorMode.One, Rgb.Black, Rgb.Black);
-        b.SetColor(dev.Index, id, color);
-        b.Update(dev.Index);
-    });
+        ForgetSent();
+        return Run(b =>
+        {
+            if (dev.HasHardwareEffects)
+                b.SetHardwareEffect(dev.Index, HardwareEffect.Static, 5, ColorMode.One, Rgb.Black, Rgb.Black);
+            b.SetColor(dev.Index, id, color);
+            b.Update(dev.Index);
+        });
+    }
 
     public void Dispose()
     {

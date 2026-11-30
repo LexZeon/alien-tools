@@ -66,13 +66,13 @@ public sealed partial class HomePage : Page, IRefreshable
     };
 
     private async void QuickRainbow_Click(object sender, RoutedEventArgs e) =>
-        await App.Lighting.ApplyEffectAsync(EffectCatalog.Find("sp-wave")!, CurrentParams(), App.Lighting.Devices.ToList());
+        await App.Lighting.ApplyToAllAsync(EffectCatalog.Find("sp-wave")!, CurrentParams());
 
     private async void QuickWhite_Click(object sender, RoutedEventArgs e) =>
-        await App.Lighting.ApplyEffectAsync(EffectCatalog.Find("static")!, CurrentParams() with { Color1 = Rgb.White }, App.Lighting.Devices.ToList());
+        await App.Lighting.ApplyToAllAsync(EffectCatalog.Find("static")!, CurrentParams() with { Color1 = Rgb.White });
 
     private async void QuickOff_Click(object sender, RoutedEventArgs e) =>
-        await App.Lighting.ApplyEffectAsync(EffectCatalog.Find("off")!, CurrentParams(), App.Lighting.Devices.ToList());
+        await App.Lighting.ApplyToAllAsync(EffectCatalog.Find("off")!, CurrentParams());
 
     private void GoEffects_Click(object sender, RoutedEventArgs e) => App.Window.NavigateTo("effects");
     private void GoPerf_Click(object sender, RoutedEventArgs e) => App.Window.NavigateTo("performance");

@@ -43,7 +43,10 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     public bool TrayHintShown { get; set; }
 
-    /// <summary>The software effect running when NightGlow last exited; started again on launch.</summary>
+    /// <summary>The effect of every region ("Keyboard") and user zone ("zone:id"); restored on launch.</summary>
+    public Dictionary<string, SavedEffect> AreaEffects { get; set; } = new();
+
+    /// <summary>0.1.2 and older: the one software effect (now <see cref="AreaEffects"/>).</summary>
     public SavedEffect? LastEffect { get; set; }
 
     /// <summary>Normal / Dim / Off on top of the effect, restored with it.</summary>

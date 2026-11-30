@@ -60,15 +60,15 @@ Also included: ✨ starfield, and the keyboard's built-in effects (static, breat
 
 ### ✨ Features
 
-- 🗺️ **Pick zones on a picture.** Click the laptop diagram to choose the keyboard, rear ring, logo or touchpad. Changes apply at once.
+- 🗺️ **Pick zones on a picture.** Click the laptop diagram to choose the keyboard, rear ring, logo or touchpad, then click an effect. Only that area changes; every other area keeps its own effect, so the ring can burn while the keyboard shows a nebula.
 - 🧭 **Light-finding wizard.** Lights up one LED at a time; click where you saw it on the laptop picture, or press Space if nothing lit. On the x16 R2 every light is already mapped.
 - ⌨️ **Key calibration.** For other per-key keyboards: press the key that is lit, and the keyboard learns its own layout. Keys are read only while the calibration box has focus.
 - ▶️ **One-click showcase.** Plays every software effect in turn, the way the demo video was made. Changing anything, or pressing "Apply again", stops it.
 - 🔔 **Keeps running in the tray.** Software effects are computed by NightGlow, so closing the window hides it in the notification area and the lights keep moving. The last effect comes back on the next launch, and NightGlow can start with Windows in the tray (Settings, off by default). Right-click the tray icon to quit.
 - ⚡ **Performance presets.** Switch between the vendor presets your BIOS reports (Balanced, Performance, Cool, Quiet, Full Speed). Needs administrator rights. Verified on the x16 R2.
 - 🎮 **CPU turbo switch.** The CPU and GPU share one power and cooling budget. Turning the CPU turbo off while plugged in (Windows power plan, no admin needed) lets the GPU take its full power: on the x16 R2 the CPU drops from 4.3–4.8 GHz to about 2.2 GHz and the GPU limit rises from about 155–161 W to 175 W. Good for GPU-heavy games, worse for CPU-heavy ones; compare the frame rate in your game.
-- 🔲 **Your own zones.** Box-select any lights on the picture (keys, ring LEDs, logo, touchpad, external devices), name the group and give it a color. "Zone colors" lights every zone in its own color, and each zone can also be picked on its own for any effect.
-- ⌨️ **MSI Vigor GK30 external keyboard (experimental).** A GK30 plugged into the laptop shows up under "Other lights" and follows NightGlow: static colors, per-zone colors, rainbow, breathing, dim and off. It has 6 zones; the known commands offer 7 colors and switch zone colors without fading, and the keyboard keeps its settings when unplugged. So NightGlow writes to it only when you change something, and software effects run the closest moving effect of the keyboard's own (rainbow, or breathing that can change color each time).
+- 🔲 **Your own zones.** Box-select any lights on the picture (keys, ring LEDs, logo, touchpad, external devices), name the group and give it a color. Each zone runs its own effect, independent of the region around it. (On one keyboard, hardware effects that share it with others are drawn by NightGlow, so they need it running.)
+- ⌨️ **MSI Vigor GK30 external keyboard (experimental).** A GK30 plugged into the laptop shows up under "Other lights" and follows NightGlow: static colors, per-zone colors, rainbow, breathing, dim and off. It has 6 zones; the known commands offer 7 colors and switch zone colors without fading, and the keyboard keeps its settings when unplugged. So NightGlow writes to it only when you change something, and software effects run (one at a time for the whole keyboard) the closest moving effect of the keyboard's own (rainbow, or breathing that can change color each time).
 - 🌙 **Dark, clean interface.** Five pages: Overview, Lights, Effects, Performance & cooling, Settings.
 
 <a id="download"></a>
@@ -152,15 +152,15 @@ NightGlow 是给 Alienware 笔记本用的灯光软件，基于开源的 [alien-
 
 ### ✨ 功能
 
-- 🗺️ **在图上选区域。** 点笔记本示意图，选键盘、背部灯环、Logo 或触控板，改了立刻生效。
+- 🗺️ **在图上选区域。** 点笔记本示意图，选键盘、背部灯环、Logo 或触控板，再点灯效。只改选中的区域，其他区域继续跑自己的灯效，比如灯环跑火焰、键盘跑星云。
 - 🧭 **灯光识别向导。** 一次点亮一颗灯，你在笔记本示意图上点它亮的位置，没亮就按空格。x16 R2 的每颗灯都已经标好，不用再做。
 - ⌨️ **键位标定。** 给其他单键 RGB 键盘用：按下亮着的那个键，键盘就学会自己的布局。只在标定框有焦点时读取按键。
 - ▶️ **一键演示。** 依次播放所有软件灯效，演示视频就是这样录的。改任何选项或点“重新应用”就会停止演示。
 - 🔔 **托盘常驻。** 软件灯效由 NightGlow 实时计算，所以关闭窗口只是缩到托盘，灯效继续播放。下次打开自动恢复上次的灯效，也可以在设置里打开“开机自动在后台运行”（默认关）。右键托盘图标可以退出。
 - ⚡ **性能预设。** 在 BIOS 提供的厂商预设之间切换（平衡、性能、凉爽、安静、全速），需要管理员权限。已在 x16 R2 上验证。
 - 🎮 **CPU 睿频开关。** CPU 和显卡共用一份功耗和散热。插电时关掉 CPU 睿频（改 Windows 电源计划，不需要管理员），显卡就能拿满功耗：在 x16 R2 上 CPU 从 4.3–4.8 GHz 降到约 2.2 GHz，显卡功耗上限从约 155–161 W 升到 175 W。吃显卡的游戏受益，吃 CPU 的游戏会变慢，建议在自己的游戏里对比帧数。
-- 🔲 **自定义分区。** 在示意图上框选任意灯光（键盘按键、灯环、Logo、触控板、外接设备），起个名字、设个颜色就是一个分区。“分区配色”让每个分区亮自己的颜色；每个分区也可以单独选中，套用任何灯效。
-- ⌨️ **MSI Vigor GK30 外接键盘（试验）。** 插在笔记本上的 GK30 会出现在“其他灯光”里，跟着 NightGlow 变：静态色、分区颜色、彩虹、呼吸、调暗、关灯。它有 6 个区；已知的指令只有 7 种颜色，分区换色没有渐变，而且拔掉再插键盘还记得设置。所以 NightGlow 只在你改设置时才写它，软件灯效换成它自带的最接近的动效（彩虹，或每次换色的呼吸）。
+- 🔲 **自定义分区。** 在示意图上框选任意灯光（键盘按键、灯环、Logo、触控板、外接设备），起个名字、设个颜色就是一个分区。每个分区跑自己的灯效，不受所在区域影响。（同一块键盘上混用时，硬件灯效由 NightGlow 代为计算，需要它在后台运行。）
+- ⌨️ **MSI Vigor GK30 外接键盘（试验）。** 插在笔记本上的 GK30 会出现在“其他灯光”里，跟着 NightGlow 变：静态色、分区颜色、彩虹、呼吸、调暗、关灯。它有 6 个区；已知的指令只有 7 种颜色，分区换色没有渐变，而且拔掉再插键盘还记得设置。所以 NightGlow 只在你改设置时才写它，软件灯效（整块键盘同时只能一种）换成它自带的最接近的动效（彩虹，或每次换色的呼吸）。
 - 🌙 **简洁的深色界面。** 五个页面：总览、灯光、灯效、性能与散热、设置。
 
 ### 🚀 下载和运行
