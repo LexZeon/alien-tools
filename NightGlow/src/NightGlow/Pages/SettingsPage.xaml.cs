@@ -69,7 +69,6 @@ public sealed partial class SettingsPage : Page
 
     private async void Rescan_Click(object sender, RoutedEventArgs e)
     {
-        await App.Lighting.RefreshAsync();
-        App.Window.OnServicesReady();
+        await App.Lighting.ReconnectAsync(); // also refreshes the open page
     }
 }

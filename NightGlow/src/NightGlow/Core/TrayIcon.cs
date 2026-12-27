@@ -29,6 +29,15 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     public event Action? OpenRequested;
     public event Action? ExitRequested;
 
+    /// <summary>The computer is about to sleep. Handled before the window procedure returns: Windows waits for that.</summary>
+    public event Action? Suspending;
+    public event Action? Resumed;
+
+    /// <summary>A HID device was plugged in or enumerated again; carries its device path.</summary>
+    public event Action<string>? HidArrived;
+
+    private IntPtr _powerNotify, _deviceNotify;
+
     public TrayIcon(string iconPath)
     {
         _ui = DispatcherQueue.GetForCurrentThread();
@@ -54,6 +63,16 @@ internal sealed unsafe partial class TrayIcon : IDisposable
         int size = GetSystemMetricsForDpi(49 /* SM_CXSMICON */, GetDpiForSystem());
         _icon = LoadImageW(IntPtr.Zero, iconPath, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
         Add();
+
+        // Modern Standby announces sleep only to windows that ask for it
+        _powerNotify = RegisterSuspendResumeNotification(_hwnd, 0 /* DEVICE_NOTIFY_WINDOW_HANDLE */);
+        var filter = new DEV_BROADCAST_DEVICEINTERFACE
+        {
+            dbcc_size = (uint)sizeof(DEV_BROADCAST_DEVICEINTERFACE),
+            dbcc_devicetype = DeviceInterface,
+            dbcc_classguid = new Guid("4D1E55B2-F16F-11CF-88CB-001111000030"), // GUID_DEVINTERFACE_HID
+        };
+        _deviceNotify = RegisterDeviceNotificationW(_hwnd, &filter, 0);
     }
 
     /// <summary>Asks a running NightGlow (if any) to show its window. Returns false when none was found.</summary>
@@ -155,6 +174,22 @@ internal sealed unsafe partial class TrayIcon : IDisposable
                     }
                     return IntPtr.Zero;
                 }
+                if (msg == 0x218) // WM_POWERBROADCAST
+                {
+                    if (wParam == 0x4) self.Suspending?.Invoke();                    // PBT_APMSUSPEND
+                    else if (wParam is 0x12 or 0x7) self.Raise(self.Resumed);         // PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND
+                    return 1;
+                }
+                if (msg == 0x219 && wParam == 0x8000 && lParam != IntPtr.Zero) // WM_DEVICECHANGE, DBT_DEVICEARRIVAL
+                {
+                    var info = (DEV_BROADCAST_DEVICEINTERFACE*)lParam;
+                    if (info->dbcc_devicetype == DeviceInterface)
+                    {
+                        var path = new string(info->dbcc_name);
+                        self._ui.TryEnqueue(() => self.HidArrived?.Invoke(path));
+                    }
+                    return 1;
+                }
                 if (msg == TaskbarCreated) { self.Add(); return IntPtr.Zero; } // Explorer restarted
                 if (msg == ShowMessage) { self.Raise(self.OpenRequested); return IntPtr.Zero; }
             }
@@ -169,6 +204,8 @@ internal sealed unsafe partial class TrayIcon : IDisposable
         _disposed = true;
         if (_added) Notify(2 /* NIM_DELETE */, 0);
         _added = false;
+        if (_powerNotify != IntPtr.Zero) UnregisterSuspendResumeNotification(_powerNotify);
+        if (_deviceNotify != IntPtr.Zero) UnregisterDeviceNotification(_deviceNotify);
         if (_hwnd != IntPtr.Zero) DestroyWindow(_hwnd);
         if (_icon != IntPtr.Zero) DestroyIcon(_icon);
         if (_instance == this) _instance = null;
@@ -215,6 +252,32 @@ internal sealed unsafe partial class TrayIcon : IDisposable
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }
+
+    private const uint DeviceInterface = 5; // DBT_DEVTYP_DEVICEINTERFACE
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DEV_BROADCAST_DEVICEINTERFACE
+    {
+        public uint dbcc_size;
+        public uint dbcc_devicetype;
+        public uint dbcc_reserved;
+        public Guid dbcc_classguid;
+        public fixed char dbcc_name[2]; // longer in messages, zero-terminated
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr RegisterSuspendResumeNotification(IntPtr recipient, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool UnregisterSuspendResumeNotification(IntPtr handle);
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr RegisterDeviceNotificationW(IntPtr recipient, DEV_BROADCAST_DEVICEINTERFACE* filter, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool UnregisterDeviceNotification(IntPtr handle);
 
     [LibraryImport("shell32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

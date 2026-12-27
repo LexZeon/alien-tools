@@ -276,6 +276,7 @@ public sealed class LaptopCanvas : Grid
     private void AddRegion(RegionKind kind, LightRegion? region)
     {
         bool present = region is not null && region.Points.Count > 0;
+        string absent = App.Lighting.MissingRegions.Contains(kind.ToString()) ? "（没连上）" : "（未标定）";
         Shape outline;
         TextBlock label;
         switch (kind)
@@ -284,7 +285,7 @@ public sealed class LaptopCanvas : Grid
             {
                 var f = SpatialLayout.RingFrame;
                 outline = Frame(f, f.H * DH / 2, present);
-                label = AddText(present ? "背部灯环" : "背部灯环（未标定）", f.X + 0.01, f.Y + f.H + 0.004, 18, Label);
+                label = AddText("背部灯环" + (present ? "" : absent), f.X + 0.01, f.Y + f.H + 0.004, 18, Label);
                 if (present)
                     foreach (var pt in region!.Points) AddDot(pt, 16, 34);
                 break;
@@ -310,7 +311,7 @@ public sealed class LaptopCanvas : Grid
             {
                 var f = SpatialLayout.TouchpadFrame;
                 outline = Frame(f, 10, present);
-                label = AddText(present ? "触控板" : "触控板（未标定）", f.X - (present ? 0.08 : 0.15), f.Cy - 0.024, 18, Label);
+                label = AddText("触控板" + (present ? "" : absent), f.X - (present ? 0.08 : 0.15), f.Cy - 0.024, 18, Label);
                 if (present)
                     foreach (var pt in region!.Points) AddDot(pt, 22, 52);
                 break;

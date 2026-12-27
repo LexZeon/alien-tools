@@ -84,10 +84,15 @@ public partial class App : Application
             Tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "NightGlow.ico"));
             Tray.OpenRequested += () => Window.ShowFromTray();
             Tray.ExitRequested += Quit;
+            Tray.Suspending += Lighting.OnSuspend;
+            Tray.Resumed += Lighting.OnResume;
+            Tray.HidArrived += Lighting.OnHidArrived;
+            Lighting.Reconnected += (_, _) => Window.OnServicesReady();
             Lighting.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(LightingService.ActiveEffectName) && Tray is { } t)
                     t.Tooltip = $"NightGlow · {Lighting.ActiveEffectName}";
+                if (e.PropertyName == nameof(LightingService.Problem)) Window.ShowProblem(Lighting.Problem);
             };
 
             if (StartInTray) Window.HideToTray(showHint: false);
@@ -130,13 +135,15 @@ public partial class App : Application
 
 internal static class CrashLog
 {
-    public static void Write(string where, Exception? ex)
+    public static void Write(string where, Exception? ex) => Note(where, ex?.ToString());
+
+    public static void Note(string where, string? text)
     {
         try
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightGlow");
             Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {where}: {ex}\n\n");
+            File.AppendAllText(Path.Combine(dir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {where}: {text}\n\n");
         }
         catch { /* never throw from the logger */ }
     }

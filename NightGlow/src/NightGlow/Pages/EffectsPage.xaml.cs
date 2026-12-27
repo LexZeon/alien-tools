@@ -126,6 +126,7 @@ public sealed partial class EffectsPage : Page, IRefreshable
         Refresh();
         LoadSelection();
         App.Lighting.AreasChanged += Lighting_AreasChanged;
+        App.Lighting.PropertyChanged += Lighting_PropertyChanged;
         MainWindow.TrayHiddenChanged += Window_TrayHiddenChanged;
         if (!MainWindow.IsHiddenInTray) _previewTimer.Start();
         MaybeAutoStartDemo();
@@ -139,6 +140,7 @@ public sealed partial class EffectsPage : Page, IRefreshable
         if (_applyTimer.IsEnabled) { _applyTimer.Stop(); _ = ApplyNowAsync(); }
         App.Lighting.LayoutChanged -= Lighting_LayoutChanged;
         App.Lighting.AreasChanged -= Lighting_AreasChanged;
+        App.Lighting.PropertyChanged -= Lighting_PropertyChanged;
     }
 
     // nobody sees the preview while NightGlow sits in the tray (the lights keep running)
@@ -159,6 +161,21 @@ public sealed partial class EffectsPage : Page, IRefreshable
     private void Lighting_AreasChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(UpdateEffectNames);
 
     private void Lighting_LayoutChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(Refresh);
+
+    /// <summary>"Applied" was too early if the lights turn out not to answer.</summary>
+    private void Lighting_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(LightingService.Problem)) return;
+        if (StuckNames().Length > 0) ShowStuck();
+        else if (ApplyStatus.Text == _stuckText) ApplyStatus.Text = "已重新连上，灯效恢复运行。";
+        UpdateRegions();
+    }
+
+    private string _stuckText = "-";
+
+    private void ShowStuck() => ApplyStatus.Text = _stuckText = $"{StuckNames()}没有响应，灯效没有生效；其他区域正常。";
+
+    private string StuckNames() => string.Join("、", _chips.Where(c => App.Lighting.IsStuck(c.Key)).Select(c => c.Name));
 
     public void Refresh()
     {
@@ -237,6 +254,7 @@ public sealed partial class EffectsPage : Page, IRefreshable
 
     private void UpdateRegions()
     {
+        var missing = App.Lighting.MissingRegions;
         foreach (var chip in _chips)
         {
             // an area can be selected whenever it has lights, whatever effect is shown right now
@@ -245,6 +263,7 @@ public sealed partial class EffectsPage : Page, IRefreshable
             chip.Note = region is not null
                 ? $"{region.Points.Count} 个灯 · {(_fx is null ? "" : LightingService.Supports(region, _fx).Note)}"
                 : chip.IsZone ? "这个分区的灯现在都不在"
+                : missing.Contains(chip.Key) ? "灯光控制器没有连上"
                 : chip.Kind == RegionKind.Keyboard ? "没有找到键盘灯光" : "还没标定：到“灯光”页给灯区起名并分配区域";
         }
         UpdateEffectNames();
@@ -254,7 +273,8 @@ public sealed partial class EffectsPage : Page, IRefreshable
 
     private void UpdateRegionNote()
     {
-        var missing = _chips.Where(c => c.Kind is { } k && !c.IsAvailable && App.Lighting.Layout.Get(k) is null).Select(c => c.Name).ToList();
+        var gone = App.Lighting.MissingRegions;
+        var missing = _chips.Where(c => c.Kind is { } k && !c.IsAvailable && App.Lighting.Layout.Get(k) is null && !gone.Contains(c.Key)).Select(c => c.Name).ToList();
         var kb = App.Lighting.Layout.Get(RegionKind.Keyboard);
         var parts = new List<string>();
         if (kb is { IsWholeDevice: true } && _fx?.Kind == EffectKind.Software)
@@ -451,6 +471,11 @@ public sealed partial class EffectsPage : Page, IRefreshable
         ModeButtons.SelectedIndex = (int)App.Lighting.Mode; // applying returns to normal mode
         _loading = false;
         var skipped = keys.Except(usable).ToList();
+        if (usable.Any(App.Lighting.IsStuck))
+        {
+            ShowStuck();
+            return;
+        }
         ApplyStatus.Text = (App.Lighting.IsSimulated
             ? $"演示模式：“{fx.Name}”→ {NamesOf(usable)}（没有发送到硬件）。"
             : $"已应用“{fx.Name}”→ {NamesOf(usable)}，其他区域不变。" + (fx.Kind == EffectKind.Software

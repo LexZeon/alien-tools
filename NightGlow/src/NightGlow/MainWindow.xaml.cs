@@ -87,6 +87,28 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.Content is IRefreshable r) r.Refresh();
     }
 
+    private string? _shownProblem;
+
+    /// <summary>Lights that cannot be controlled: a bar above every page, and once a notification while the window is hidden.</summary>
+    public void ShowProblem(Core.Lighting.DeviceProblem? problem)
+    {
+        if (problem is not null) (ProblemBar.Title, ProblemBar.Message) = (problem.Title, problem.Message);
+        ProblemBar.IsOpen = problem is not null;
+        if (problem is not null && problem.Title != _shownProblem && IsHiddenInTray)
+            App.Tray?.ShowBalloon(problem.Title, "这些灯现在不受 NightGlow 控制。打开 NightGlow 看怎么恢复。");
+        _shownProblem = problem?.Title;
+    }
+
+    private async void Reconnect_Click(object sender, RoutedEventArgs e)
+    {
+        ReconnectButton.IsEnabled = false;
+        ReconnectButton.Content = "正在重新连接…";
+        await App.Lighting.ReconnectAsync();
+        await Task.Delay(3500); // whether the lights answer shows after a few frames
+        ReconnectButton.Content = "重新连接";
+        ReconnectButton.IsEnabled = true;
+    }
+
     public void ApplyTheme(string theme)
     {
         RootGrid.RequestedTheme = theme switch

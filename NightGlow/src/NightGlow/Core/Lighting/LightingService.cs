@@ -45,31 +45,34 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     public LightingService(AppSettings settings)
     {
         _settings = settings;
+        ILightingBackend backend;
         _hw = new TaskFactory(new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
         bool gk30 = MsiGk30Backend.IsPresent;
         if (NativeMethods.TryProbe(out var reason))
         {
             // the MSI GK30 backend is always there next to real hardware: it finds the keyboard on every rescan
-            Backend = new CompositeLightingBackend(new NativeLightingBackend(), _gk30);
+            backend = new CompositeLightingBackend(new NativeLightingBackend(), _gk30);
             CoreStatus = "核心库已加载";
         }
         else if (MsiLightingBackend.IsPresent)
         {
             // MSI laptops (also Windows on Arm, where the Alienware core cannot load)
-            Backend = new CompositeLightingBackend(new MsiLightingBackend(), _gk30);
+            backend = new CompositeLightingBackend(new MsiLightingBackend(), _gk30);
             CoreStatus = "MSI 键盘灯（Mystic Light）";
         }
         else if (gk30)
         {
-            Backend = _gk30;
+            backend = _gk30;
             CoreStatus = "没有找到机身灯光控制器";
         }
         else
         {
-            Backend = new DemoLightingBackend();
+            backend = new DemoLightingBackend();
             CoreStatus = reason + "，正在使用演示模式（不会控制硬件）";
         }
         if (gk30) CoreStatus += " · MSI GK30 键盘";
+        Backend = _watch = new WatchedBackend(backend);
+        _watch.Stuck += (device, generation) => _ui.TryEnqueue(() => DeviceStuck(device, generation));
         _engine = new EffectEngine(this);
         LoadAreas();
     }
@@ -84,9 +87,15 @@ public sealed partial class LightingService : ObservableObject, IDisposable
 
     internal Task<T> Run<T>(Func<ILightingBackend, T> work) => _hw.StartNew(() => work(Backend));
 
-    public async Task RefreshAsync()
+    /// <summary>Finds the devices. <paramref name="reopen"/>: open the known ones again too (their old handles may be dead).</summary>
+    public async Task RefreshAsync(bool reopen = false)
     {
-        var list = await Run(b => b.Open());
+        var list = await Run(b =>
+        {
+            if (reopen) b.Close();
+            return b.Open();
+        });
+        _stuck.Clear();
         Devices.Clear();
         foreach (var d in list)
         {
@@ -97,6 +106,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
         }
         ForgetSent();
         RebuildLayout();
+        NoteDevices();
     }
 
     private void RememberName(LightDevice dev, ushort id, string name)
@@ -181,13 +191,13 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     public async Task SetZoneColorAsync(LightDevice dev, LightZone zone, Rgb color)
     {
         StopSoftwareEffect();
-        await Run(b => { b.SetColor(dev.Index, zone.Id, color); b.Update(dev.Index); });
+        await Run(b => { b.SetColor(dev.Index, zone.Id, color); b.Update(dev.Index); _watch.CheckNow(dev.Index); });
     }
 
     public async Task SetDeviceColorAsync(LightDevice dev, Rgb color)
     {
         StopSoftwareEffect();
-        await Run(b => ApplyStatic(b, dev, color));
+        await Run(b => { ApplyStatic(b, dev, color); _watch.CheckNow(dev.Index); });
         ActiveEffectName = "静态";
     }
 
@@ -213,6 +223,7 @@ public sealed partial class LightingService : ObservableObject, IDisposable
     public async Task SetModeAsync(LightingMode mode)
     {
         Mode = mode;
+        _suspended = false; // someone is using the computer
         if (_settings.LastMode != (int)mode) { _settings.LastMode = (int)mode; _settings.Save(); }
         await SendUnplacedBrightnessAsync();
         await ReconcileAsync(Devices.Select(d => d.Index).ToHashSet());

@@ -66,7 +66,8 @@ public sealed partial class LightingService
     {
         _areas.Clear();
         var a = new AreaEffect(fx, p, ++_seq);
-        foreach (var r in Layout.Regions) _areas[r.Kind.ToString()] = a;
+        // regions whose controller is gone right now get it when the controller is back
+        foreach (var r in Layout.Regions.Select(r => r.Kind.ToString()).Union(MissingRegions)) _areas[r] = a;
         return AreasEditedAsync(Layout.Points.Select(pt => pt.Device.Index).ToHashSet());
     }
 
@@ -90,6 +91,7 @@ public sealed partial class LightingService
     private async Task AreasEditedAsync(ISet<int>? resend)
     {
         _effectAt = null;
+        _suspended = false; // someone is using the computer
         _settings.LastMode = (int)LightingMode.Normal;
         SaveAreas();
         if (Mode != LightingMode.Normal)
@@ -124,7 +126,11 @@ public sealed partial class LightingService
             bool same = _applied.TryGetValue(plan.Dev.Index, out var sent) && sent == plan.Signature;
             if (same && resend?.Contains(plan.Dev.Index) != true) continue;
             _applied[plan.Dev.Index] = plan.Signature;
-            work.Add(plan.Send);
+            work.Add(b =>
+            {
+                plan.Send(b);
+                if (!plan.Software) _watch.CheckNow(plan.Dev.Index);
+            });
         }
 
         var slots = plans.Where(p => p.Software).SelectMany(p => p.Slots).ToList();
@@ -134,7 +140,7 @@ public sealed partial class LightingService
         if (restart) _engine.Stop();
         await Task.WhenAll(work.Select(w => Run(w)));
         if (version != _version) return; // a newer change is already taking over
-        if (restart && slots.Count > 0) _engine.Start(slots);
+        if (restart && slots.Count > 0 && !_suspended) _engine.Start(slots);
     }
 
     private static readonly AreaEffect AllOff = new(EffectCatalog.Find("off")!, new EffectParameters(Rgb.Black, Rgb.Black, 5, 0), 0);

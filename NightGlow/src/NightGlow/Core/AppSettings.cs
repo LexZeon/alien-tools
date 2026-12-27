@@ -52,6 +52,9 @@ public sealed class AppSettings
     /// <summary>Normal / Dim / Off on top of the effect, restored with it.</summary>
     public int LastMode { get; set; }
 
+    /// <summary>"VID:PID" of every built-in light controller found on this computer -> its regions; to notice when one is gone.</summary>
+    public Dictionary<string, List<string>> BuiltInDevices { get; set; } = new();
+
     private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightGlow");
     private static string FilePath => Path.Combine(Dir, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
